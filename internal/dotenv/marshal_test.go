@@ -18,6 +18,7 @@ var nasty = map[string]string{
 	"EMPTY": "", "UNICODE": "ключ🔑", "TRAIL": "x\n\n",
 	// extra edge cases
 	"TRAILBS": `ends\`, "CR": "a\r\nb", "TAB": "a\tb", "SQBS": `it's \ "x" \`,
+	"SQDOL": "it's $HOME ${X} $$ $ \\$", "DQDOL": "$A\r${B}",
 }
 
 func TestMarshalRoundTripOwnParser(t *testing.T) {
@@ -34,7 +35,7 @@ func TestMarshalRoundTripOwnParser(t *testing.T) {
 
 func TestMarshalRoundTripCompose(t *testing.T) {
 	enc := Marshal(nasty)
-	got, err := composedotenv.UnmarshalBytesWithLookup(enc, func(string) (string, bool) { return "", false })
+	got, err := composedotenv.UnmarshalBytesWithLookup(enc, func(string) (string, bool) { return "BAD", true })
 	if err != nil {
 		t.Fatalf("compose parse: %v\n%s", err, enc)
 	}

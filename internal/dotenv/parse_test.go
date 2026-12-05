@@ -89,7 +89,7 @@ func TestParseErrorsWithLineNumbers(t *testing.T) {
 	if r.Errors[1].Msg != "expected KEY=value" || r.Errors[2].Msg != "unterminated quote" {
 		t.Errorf("msgs: %+v", r.Errors)
 	}
-	if m := r.Map(); m["GOOD"] != "1" || m["Y"] != "1" {
+	if m := r.Map(); m["GOOD"] != "1" || len(m) != 1 {
 		t.Errorf("map: %v", m)
 	}
 }
@@ -121,5 +121,16 @@ func TestParseValueTooLarge(t *testing.T) {
 	}
 	if strings.Contains(r.Errors[0].Msg, "xxxx") {
 		t.Error("leak")
+	}
+}
+
+func TestParseUnterminatedQuoteConsumesRest(t *testing.T) {
+	in := "A=1\nPEM=\"-----BEGIN KEY-----\nQUJDREVGRw==\nSECRETLINE=\nAbc123xyz==\n-----END KEY-----\n"
+	r := Parse([]byte(in))
+	if len(r.Errors) != 1 || r.Errors[0].Line != 2 || r.Errors[0].Msg != "unterminated quote" {
+		t.Fatalf("errors: %+v", r.Errors)
+	}
+	if len(r.Pairs) != 1 || r.Pairs[0].Key != "A" {
+		t.Errorf("pairs: %+v", r.Pairs)
 	}
 }
