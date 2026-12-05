@@ -3,11 +3,13 @@ package vault
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"strings"
 	"testing"
 
 	"athena/internal/crypto"
+	"athena/internal/store"
 	"athena/internal/validate"
 )
 
@@ -20,6 +22,27 @@ func mustProject(t *testing.T, v *Vault, name string, envs ...string) Project {
 		t.Fatal(err)
 	}
 	return p
+}
+
+func mustPut(t *testing.T, v *Vault, envID int64, key, value string) {
+	t.Helper()
+	if _, err := v.PutSecret(ctx, envID, key, value); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func mustExec(t *testing.T, st *store.Store, q string, args ...any) {
+	t.Helper()
+	if _, err := st.DB.Exec(q, args...); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func mustScan(t *testing.T, row *sql.Row, dest ...any) {
+	t.Helper()
+	if err := row.Scan(dest...); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func mustEnv(t *testing.T, v *Vault, p Project, name string) Environment {
@@ -45,7 +68,10 @@ func TestCreateProjectWithEnvironments(t *testing.T) {
 	if strings.Join(names, ",") != "dev,staging,prod" {
 		t.Fatalf("got %v", names)
 	}
-	ps, _ := v.ListProjects(ctx)
+	ps, err := v.ListProjects(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(ps) != 1 || ps[0].Name != "billing-api" {
 		t.Fatalf("projects %v", ps)
 	}
@@ -78,12 +104,15 @@ func TestDuplicateNamesConflict(t *testing.T) {
 		t.Fatalf("rename project: %v", err)
 	}
 	e := mustEnv(t, v, p, "dev")
-	e2, _ := v.CreateEnvironment(ctx, p.ID, "prod")
+	e2, err := v.CreateEnvironment(ctx, p.ID, "prod")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := v.RenameEnvironment(ctx, e2.ID, "dev"); !errors.Is(err, ErrConflict) {
 		t.Fatalf("rename env: %v", err)
 	}
-	v.PutSecret(ctx, e.ID, "A", "1")
-	v.PutSecret(ctx, e.ID, "B", "2")
+	mustPut(t, v, e.ID, "A", "1")
+	mustPut(t, v, e.ID, "B", "2")
 	if err := v.UpdateSecret(ctx, e.ID, "A", "B", "1"); !errors.Is(err, ErrConflict) {
 		t.Fatalf("secret: %v", err)
 	}
@@ -132,7 +161,7 @@ func TestSecretRoundTripAndListHasNoValues(t *testing.T) {
 	if err != nil || created {
 		t.Fatalf("created=%v err=%v", created, err)
 	}
-	v.PutSecret(ctx, e.ID, "API_KEY", "k")
+	mustPut(t, v, e.ID, "API_KEY", "k")
 	got, err := v.GetSecret(ctx, e.ID, "DB_URL")
 	if err != nil || got != "postgres://y" {
 		t.Fatalf("%q %v", got, err)
@@ -164,11 +193,9 @@ func TestValueStoredEncrypted(t *testing.T) {
 	p := mustProject(t, v, "app", "dev")
 	e := mustEnv(t, v, p, "dev")
 	value := "super-secret-plaintext-value"
-	v.PutSecret(ctx, e.ID, "K", value)
+	mustPut(t, v, e.ID, "K", value)
 	var ct []byte
-	if err := st.DB.QueryRow(`SELECT value_ct FROM secrets WHERE environment_id=?`, e.ID).Scan(&ct); err != nil {
-		t.Fatal(err)
-	}
+	mustScan(t, st.DB.QueryRow(`SELECT value_ct FROM secrets WHERE environment_id=?`, e.ID), &ct)
 	if bytes.Contains(ct, []byte(value)) {
 		t.Fatal("plaintext in ciphertext")
 	}
@@ -191,7 +218,7 @@ func TestUpdateSecretRenameKeepsValue(t *testing.T) {
 	v, st, _ := newTestVault(t)
 	p := mustProject(t, v, "app", "dev")
 	e := mustEnv(t, v, p, "dev")
-	v.PutSecret(ctx, e.ID, "OLD", "val")
+	mustPut(t, v, e.ID, "OLD", "val")
 	if err := v.UpdateSecret(ctx, e.ID, "OLD", "NEW", "val"); err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +229,7 @@ func TestUpdateSecretRenameKeepsValue(t *testing.T) {
 		t.Fatalf("%q %v", got, err)
 	}
 	var ver int
-	st.DB.QueryRow(`SELECT version FROM secrets WHERE key='NEW'`).Scan(&ver)
+	mustScan(t, st.DB.QueryRow(`SELECT version FROM secrets WHERE key='NEW'`), &ver)
 	if ver != 2 {
 		t.Fatalf("version %d", ver)
 	}
@@ -221,17 +248,20 @@ func TestRenameEnvironmentNoReencrypt(t *testing.T) {
 	v, st, _ := newTestVault(t)
 	p := mustProject(t, v, "app", "dev")
 	e := mustEnv(t, v, p, "dev")
-	v.PutSecret(ctx, e.ID, "K", "val")
+	mustPut(t, v, e.ID, "K", "val")
 	var before, after []byte
-	st.DB.QueryRow(`SELECT value_ct FROM secrets WHERE environment_id=?`, e.ID).Scan(&before)
+	mustScan(t, st.DB.QueryRow(`SELECT value_ct FROM secrets WHERE environment_id=?`, e.ID), &before)
+	if len(before) == 0 {
+		t.Fatal("no ciphertext before rename")
+	}
 	if err := v.RenameEnvironment(ctx, e.ID, "development"); err != nil {
 		t.Fatal(err)
 	}
 	if err := v.RenameProject(ctx, p.ID, "app2"); err != nil {
 		t.Fatal(err)
 	}
-	st.DB.QueryRow(`SELECT value_ct FROM secrets WHERE environment_id=?`, e.ID).Scan(&after)
-	if !bytes.Equal(before, after) {
+	mustScan(t, st.DB.QueryRow(`SELECT value_ct FROM secrets WHERE environment_id=?`, e.ID), &after)
+	if len(after) == 0 || !bytes.Equal(before, after) {
 		t.Fatal("ciphertext changed")
 	}
 	if got, err := v.GetSecret(ctx, e.ID, "K"); err != nil || got != "val" {
@@ -243,14 +273,11 @@ func TestCiphertextSwapFails(t *testing.T) {
 	v, st, _ := newTestVault(t)
 	p := mustProject(t, v, "app", "dev")
 	e := mustEnv(t, v, p, "dev")
-	v.PutSecret(ctx, e.ID, "A", "aaa")
-	v.PutSecret(ctx, e.ID, "B", "bbb")
-	_, err := st.DB.Exec(`UPDATE secrets SET
+	mustPut(t, v, e.ID, "A", "aaa")
+	mustPut(t, v, e.ID, "B", "bbb")
+	mustExec(t, st, `UPDATE secrets SET
 		value_ct=(SELECT value_ct FROM secrets WHERE key='A'),
 		value_nonce=(SELECT value_nonce FROM secrets WHERE key='A') WHERE key='B'`)
-	if err != nil {
-		t.Fatal(err)
-	}
 	if _, err := v.GetSecret(ctx, e.ID, "B"); !errors.Is(err, crypto.ErrDecrypt) {
 		t.Fatalf("%v", err)
 	}
@@ -260,8 +287,8 @@ func TestDeleteEnvironmentRevokesTokens(t *testing.T) {
 	v, st, _ := newTestVault(t)
 	p := mustProject(t, v, "billing-api", "dev", "prod")
 	e := mustEnv(t, v, p, "prod")
-	v.PutSecret(ctx, e.ID, "A", "1")
-	v.PutSecret(ctx, e.ID, "B", "2")
+	mustPut(t, v, e.ID, "A", "1")
+	mustPut(t, v, e.ID, "B", "2")
 	ins := func(name string, revoked any) {
 		_, err := st.DB.Exec(`INSERT INTO tokens(name,display_prefix,token_hash,environment_id,created_at,revoked_at)
 			VALUES(?,?,?,?,1,?)`, name, "p", name, e.ID, revoked)
@@ -281,12 +308,12 @@ func TestDeleteEnvironmentRevokesTokens(t *testing.T) {
 	var revoked int64
 	var reason, label string
 	var envID *int64
-	st.DB.QueryRow(`SELECT revoked_at,revoke_reason,env_label,environment_id FROM tokens WHERE name='t1'`).Scan(&revoked, &reason, &label, &envID)
+	mustScan(t, st.DB.QueryRow(`SELECT revoked_at,revoke_reason,env_label,environment_id FROM tokens WHERE name='t1'`), &revoked, &reason, &label, &envID)
 	if revoked == 0 || reason != "environment deleted" || label != "billing-api/prod" || envID != nil {
 		t.Fatalf("%d %q %q %v", revoked, reason, label, envID)
 	}
 	var r2 int64
-	st.DB.QueryRow(`SELECT revoked_at FROM tokens WHERE name='t2'`).Scan(&r2)
+	mustScan(t, st.DB.QueryRow(`SELECT revoked_at FROM tokens WHERE name='t2'`), &r2)
 	if r2 != 5 {
 		t.Fatalf("t2 revoked_at %d", r2)
 	}
@@ -299,14 +326,14 @@ func TestDeleteProjectRevokesTokens(t *testing.T) {
 	v, st, _ := newTestVault(t)
 	p := mustProject(t, v, "proj", "dev", "prod")
 	e := mustEnv(t, v, p, "dev")
-	v.PutSecret(ctx, e.ID, "A", "1")
-	st.DB.Exec(`INSERT INTO tokens(name,display_prefix,token_hash,environment_id,created_at) VALUES('t','p','h',?,1)`, e.ID)
+	mustPut(t, v, e.ID, "A", "1")
+	mustExec(t, st, `INSERT INTO tokens(name,display_prefix,token_hash,environment_id,created_at) VALUES('t','p','h',?,1)`, e.ID)
 	sum, err := v.DeleteProject(ctx, p.ID)
 	if err != nil || sum.Tokens != 1 || sum.Secrets != 1 {
 		t.Fatalf("%+v %v", sum, err)
 	}
 	var label string
-	st.DB.QueryRow(`SELECT env_label FROM tokens WHERE name='t'`).Scan(&label)
+	mustScan(t, st.DB.QueryRow(`SELECT env_label FROM tokens WHERE name='t'`), &label)
 	if label != "proj/dev" {
 		t.Fatalf("%q", label)
 	}
@@ -320,11 +347,11 @@ func TestDeletionImpactCounts(t *testing.T) {
 	p := mustProject(t, v, "app", "dev", "prod")
 	dev := mustEnv(t, v, p, "dev")
 	prod := mustEnv(t, v, p, "prod")
-	v.PutSecret(ctx, dev.ID, "A", "1")
-	v.PutSecret(ctx, prod.ID, "A", "1")
-	v.PutSecret(ctx, prod.ID, "B", "1")
-	st.DB.Exec(`INSERT INTO tokens(name,display_prefix,token_hash,environment_id,created_at) VALUES('t','p','h',?,1)`, prod.ID)
-	st.DB.Exec(`INSERT INTO tokens(name,display_prefix,token_hash,environment_id,created_at,revoked_at) VALUES('t2','p','h2',?,1,2)`, prod.ID)
+	mustPut(t, v, dev.ID, "A", "1")
+	mustPut(t, v, prod.ID, "A", "1")
+	mustPut(t, v, prod.ID, "B", "1")
+	mustExec(t, st, `INSERT INTO tokens(name,display_prefix,token_hash,environment_id,created_at) VALUES('t','p','h',?,1)`, prod.ID)
+	mustExec(t, st, `INSERT INTO tokens(name,display_prefix,token_hash,environment_id,created_at,revoked_at) VALUES('t2','p','h2',?,1,2)`, prod.ID)
 	s, err := v.DeletionImpact(ctx, p.ID, nil)
 	if err != nil || s.Secrets != 3 || s.Tokens != 1 {
 		t.Fatalf("%+v %v", s, err)
@@ -346,5 +373,51 @@ func TestValueTooLarge(t *testing.T) {
 	var ve *validate.Error
 	if _, err := v.PutSecret(ctx, e.ID, "BIG", strings.Repeat("a", 65537)); !errors.As(err, &ve) {
 		t.Fatalf("%v", err)
+	}
+}
+
+func TestUpdateSecretCRLFNormalised(t *testing.T) {
+	v, _, _ := newTestVault(t)
+	p := mustProject(t, v, "app", "dev")
+	e := mustEnv(t, v, p, "dev")
+	mustPut(t, v, e.ID, "K", "x")
+	if err := v.UpdateSecret(ctx, e.ID, "K", "K", "a\r\nb\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := v.GetSecret(ctx, e.ID, "K"); err != nil || got != "a\nb\n" {
+		t.Fatalf("%q %v", got, err)
+	}
+}
+
+func TestCrossEnvironmentCiphertextMoveFails(t *testing.T) {
+	v, st, _ := newTestVault(t)
+	p1 := mustProject(t, v, "one", "dev")
+	p2 := mustProject(t, v, "two", "dev")
+	for _, pair := range []struct{ a, b Environment }{
+		{mustEnv(t, v, p1, "dev"), mustEnv(t, v, p2, "dev")},
+	} {
+		mustPut(t, v, pair.a.ID, "K", "from-a")
+		mustPut(t, v, pair.b.ID, "K", "from-b")
+		mustExec(t, st, `UPDATE secrets SET
+			value_ct=(SELECT value_ct FROM secrets WHERE environment_id=? AND key='K'),
+			value_nonce=(SELECT value_nonce FROM secrets WHERE environment_id=? AND key='K')
+			WHERE environment_id=? AND key='K'`, pair.a.ID, pair.a.ID, pair.b.ID)
+		if _, err := v.GetSecret(ctx, pair.b.ID, "K"); !errors.Is(err, crypto.ErrDecrypt) {
+			t.Fatalf("different project: %v", err)
+		}
+	}
+	// same project, second environment
+	e2, err := v.CreateEnvironment(ctx, p1.ID, "prod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e1 := mustEnv(t, v, p1, "dev")
+	mustPut(t, v, e2.ID, "K", "from-e2")
+	mustExec(t, st, `UPDATE secrets SET
+		value_ct=(SELECT value_ct FROM secrets WHERE environment_id=? AND key='K'),
+		value_nonce=(SELECT value_nonce FROM secrets WHERE environment_id=? AND key='K')
+		WHERE environment_id=? AND key='K'`, e1.ID, e1.ID, e2.ID)
+	if _, err := v.GetSecret(ctx, e2.ID, "K"); !errors.Is(err, crypto.ErrDecrypt) {
+		t.Fatalf("same project: %v", err)
 	}
 }

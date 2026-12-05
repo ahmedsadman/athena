@@ -126,7 +126,11 @@ func (v *Vault) PutSecret(ctx context.Context, envID int64, key, value string) (
 		if err != nil {
 			return err
 		}
-		if n, _ := res.RowsAffected(); n > 0 {
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n > 0 {
 			created = false
 			return nil
 		}
