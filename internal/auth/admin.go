@@ -5,7 +5,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
+	"sync"
 	"time"
 
 	"athena/internal/crypto"
@@ -16,7 +18,22 @@ import (
 var (
 	ErrInvalidCredentials = errors.New("invalid credentials")
 	ErrNotSetUp           = errors.New("not set up")
+	ErrTOTPAlreadyEnabled = errors.New("two-factor authentication is already enabled")
+	ErrTOTPNotEnabled     = errors.New("two-factor authentication is not enabled")
 )
+
+const maxPasswordBytes = 4096
+
+var (
+	dummyOnce sync.Once
+	dummyEnc  string
+)
+
+// dummyHash is a valid hash of a fixed string, used to equalise timing.
+func dummyHash() string {
+	dummyOnce.Do(func() { dummyEnc, _ = HashPassword("athena-dummy-password") })
+	return dummyEnc
+}
 
 // AuthResult describes a successful authentication.
 type AuthResult struct{ UsedRecoveryCode bool }
@@ -152,6 +169,11 @@ func (a *Admin) ChangePassword(ctx context.Context, current, next, keepSessionHa
 // Authenticate verifies the password first, then the second factor if TOTP is
 // enabled. Every failure is ErrInvalidCredentials (or ErrNotSetUp).
 func (a *Admin) Authenticate(ctx context.Context, pw, code string) (AuthResult, error) {
+	if len(pw) > maxPasswordBytes {
+		// Spend one Argon2 verify so timing does not reveal the length check.
+		_, _, _ = a.verify(ctx, dummyHash(), "x")
+		return AuthResult{}, ErrInvalidCredentials
+	}
 	stored, rehash, err := a.checkPassword(ctx, pw)
 	if err != nil {
 		return AuthResult{}, err
@@ -169,9 +191,13 @@ func (a *Admin) Authenticate(ctx context.Context, pw, code string) (AuthResult, 
 	}
 	if rehash {
 		// Best effort: a failed upgrade must not block a valid login.
-		if h, err := a.hash(ctx, pw); err == nil {
-			_, _ = a.st.DB.ExecContext(ctx,
+		h, err := a.hash(ctx, pw)
+		if err == nil {
+			_, err = a.st.DB.ExecContext(ctx,
 				`UPDATE admin SET password_hash = ? WHERE id = 1 AND password_hash = ?`, h, stored)
+		}
+		if err != nil {
+			log.Printf("auth: password hash upgrade failed: %v", err)
 		}
 	}
 	return res, nil
@@ -286,7 +312,7 @@ func (a *Admin) EnableTOTP(ctx context.Context, secret, code string) ([]string, 
 			return err
 		}
 		if enabled {
-			return errors.New("two-factor authentication is already enabled")
+			return ErrTOTPAlreadyEnabled
 		}
 		step, ok := VerifyTOTP(secret, code, a.now(), 0)
 		if !ok {
@@ -357,7 +383,7 @@ func (a *Admin) RegenerateRecoveryCodes(ctx context.Context) ([]string, error) {
 			return err
 		}
 		if !enabled {
-			return errors.New("two-factor authentication is not enabled")
+			return ErrTOTPNotEnabled
 		}
 		codes, err = replaceRecoveryCodes(ctx, tx)
 		return err
