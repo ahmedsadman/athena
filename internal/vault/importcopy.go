@@ -3,6 +3,7 @@ package vault
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"sort"
 
 	"athena/internal/crypto"
@@ -55,48 +56,34 @@ func (v *Vault) DiffImport(ctx context.Context, envID int64, incoming map[string
 // before anything is written. Other secrets in the environment are untouched.
 func (v *Vault) ApplyImport(ctx context.Context, envID int64, values map[string]string) (created, updated []string, err error) {
 	keys := make([]string, 0, len(values))
-	norm := make(map[string]string, len(values))
-	for k, val := range values {
-		nv, err := checkSecret(k, val)
-		if err != nil {
-			return nil, nil, err
-		}
-		norm[k] = nv
+	for k := range values {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
+	norm := make(map[string]string, len(values))
+	for _, k := range keys {
+		nv, err := checkSecret(k, values[k])
+		if err != nil {
+			return nil, nil, fmt.Errorf("%s: %w", k, err)
+		}
+		norm[k] = nv
+	}
 	err = v.st.WithTx(ctx, func(tx *sql.Tx) error {
 		created, updated = nil, nil
 		dek, err := v.dekFor(ctx, tx, envID)
 		if err != nil {
 			return err
 		}
-		now := v.ts()
 		for _, k := range keys {
-			ct, nonce, err := crypto.SealValue(dek, envID, k, []byte(norm[k]))
+			wasCreated, err := v.upsertSealed(ctx, tx, dek, envID, k, norm[k])
 			if err != nil {
 				return err
 			}
-			res, err := tx.ExecContext(ctx,
-				`UPDATE secrets SET value_ct=?, value_nonce=?, version=version+1, updated_at=? WHERE environment_id=? AND key=?`,
-				ct, nonce, now, envID, k)
-			if err != nil {
-				return err
-			}
-			n, err := res.RowsAffected()
-			if err != nil {
-				return err
-			}
-			if n > 0 {
+			if wasCreated {
+				created = append(created, k)
+			} else {
 				updated = append(updated, k)
-				continue
 			}
-			if _, err := tx.ExecContext(ctx,
-				`INSERT INTO secrets(environment_id,key,value_ct,value_nonce,version,created_at,updated_at) VALUES(?,?,?,?,1,?,?)`,
-				envID, k, ct, nonce, now, now); err != nil {
-				return mapErr(err)
-			}
-			created = append(created, k)
 		}
 		return nil
 	})

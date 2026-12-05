@@ -115,30 +115,8 @@ func (v *Vault) PutSecret(ctx context.Context, envID int64, key, value string) (
 		if err != nil {
 			return err
 		}
-		ct, nonce, err := crypto.SealValue(dek, envID, key, []byte(value))
-		if err != nil {
-			return err
-		}
-		now := v.ts()
-		res, err := tx.ExecContext(ctx,
-			`UPDATE secrets SET value_ct=?, value_nonce=?, version=version+1, updated_at=? WHERE environment_id=? AND key=?`,
-			ct, nonce, now, envID, key)
-		if err != nil {
-			return err
-		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if n > 0 {
-			created = false
-			return nil
-		}
-		created = true
-		_, err = tx.ExecContext(ctx,
-			`INSERT INTO secrets(environment_id,key,value_ct,value_nonce,version,created_at,updated_at) VALUES(?,?,?,?,1,?,?)`,
-			envID, key, ct, nonce, now, now)
-		return mapErr(err)
+		created, err = v.upsertSealed(ctx, tx, dek, envID, key, value)
+		return err
 	})
 	if err != nil {
 		return false, err
@@ -178,4 +156,34 @@ func (v *Vault) DeleteSecret(ctx context.Context, envID int64, key string) error
 		return err
 	}
 	return needRow(res)
+}
+
+// upsertSealed encrypts value under dek (bound to envID and key) and updates
+// the secret, inserting it when absent. value must already be validated.
+func (v *Vault) upsertSealed(ctx context.Context, tx *sql.Tx, dek []byte, envID int64, key, value string) (created bool, err error) {
+	ct, nonce, err := crypto.SealValue(dek, envID, key, []byte(value))
+	if err != nil {
+		return false, err
+	}
+	now := v.ts()
+	res, err := tx.ExecContext(ctx,
+		`UPDATE secrets SET value_ct=?, value_nonce=?, version=version+1, updated_at=? WHERE environment_id=? AND key=?`,
+		ct, nonce, now, envID, key)
+	if err != nil {
+		return false, mapErr(err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	if n > 0 {
+		return false, nil
+	}
+	_, err = tx.ExecContext(ctx,
+		`INSERT INTO secrets(environment_id,key,value_ct,value_nonce,version,created_at,updated_at) VALUES(?,?,?,?,1,?,?)`,
+		envID, key, ct, nonce, now, now)
+	if err != nil {
+		return false, mapErr(err)
+	}
+	return true, nil
 }

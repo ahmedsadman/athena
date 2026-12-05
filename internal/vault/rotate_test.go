@@ -90,29 +90,42 @@ func (r *rotEnv) populate(t *testing.T) []Environment {
 func snapshot(t *testing.T, st *store.Store) (deks, vals map[string]string) {
 	t.Helper()
 	deks, vals = map[string]string{}, map[string]string{}
-	rows, err := st.DB.Query(`SELECT id,dek_ct FROM environments`)
+	rows, err := st.DB.Query(`SELECT id,dek_ct,dek_nonce FROM environments`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for rows.Next() {
 		var id int64
-		var b []byte
-		rows.Scan(&id, &b)
-		deks[fmt.Sprint(id)] = string(b)
+		var b, n []byte
+		if err := rows.Scan(&id, &b, &n); err != nil {
+			t.Fatal(err)
+		}
+		deks[fmt.Sprint(id)] = fmt.Sprintf("%x|%x", b, n)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
 	}
 	rows.Close()
-	rows, err = st.DB.Query(`SELECT environment_id,key,value_ct FROM secrets`)
+	rows, err = st.DB.Query(`SELECT environment_id,key,value_ct,value_nonce FROM secrets`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for rows.Next() {
 		var id int64
 		var k string
-		var b []byte
-		rows.Scan(&id, &k, &b)
-		vals[fmt.Sprint(id, k)] = string(b)
+		var b, n []byte
+		if err := rows.Scan(&id, &k, &b, &n); err != nil {
+			t.Fatal(err)
+		}
+		vals[fmt.Sprint(id, k)] = fmt.Sprintf("%x|%x", b, n)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
 	}
 	rows.Close()
+	if len(deks) == 0 || len(vals) == 0 {
+		t.Fatal("empty snapshot")
+	}
 	return
 }
 
@@ -135,8 +148,10 @@ func TestRotateReencryptsEverything(t *testing.T) {
 			t.Fatalf("%v %v", all, err)
 		}
 		pn, en, _ := r.v.EnvironmentPath(ctx, e.ID)
-		if all["K2"] != fmt.Sprintf("%s-%s-K2", pn, en) {
-			t.Fatalf("value %q", all["K2"])
+		for _, k := range []string{"K1", "K2", "K3"} {
+			if want := fmt.Sprintf("%s-%s-%s", pn, en, k); all[k] != want {
+				t.Fatalf("%s/%s %s: got %q want %q", pn, en, k, all[k], want)
+			}
 		}
 	}
 	fp, _, _ := store.GetMeta(ctx, r.st.DB, store.MetaActiveKey)
@@ -260,19 +275,52 @@ func TestKeyringStatus(t *testing.T) {
 func TestRotateDoesNotTouchTokens(t *testing.T) {
 	r := newRotEnv(t)
 	envs := r.populate(t)
-	mustExec(t, r.st, `INSERT INTO tokens(name,display_prefix,token_hash,environment_id,created_at) VALUES('t','ath_x','hash',?,5)`, envs[0].ID)
-	row := func() string {
-		var n, p, h, c string
-		var eid, ca int64
-		mustScan(t, r.st.DB.QueryRow(`SELECT name,display_prefix,token_hash,environment_id,env_label,created_at FROM tokens`), &n, &p, &h, &eid, &c, &ca)
-		return fmt.Sprint(n, p, h, eid, c, ca)
+	mustExec(t, r.st, `INSERT INTO tokens(name,display_prefix,token_hash,environment_id,env_label,allowed_cidrs,expires_at,created_at,last_used_at,last_used_ip,revoked_at) VALUES('t','ath_x','hash',?,'lbl','10.0.0.0/8',99,5,6,'1.2.3.4',7)`, envs[0].ID)
+	mustExec(t, r.st, `INSERT INTO admin(id,password_hash,password_changed_at) VALUES(1,'pwhash',3)`)
+	mustExec(t, r.st, `INSERT INTO sessions(id_hash,csrf_token,created_at,last_seen_at,expires_at,ip,user_agent) VALUES('s','c',1,2,3,'ip','ua')`)
+	dump := func(q string) string {
+		rows, err := r.st.DB.Query(q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		cols, _ := rows.Columns()
+		var out strings.Builder
+		for rows.Next() {
+			vals := make([]any, len(cols))
+			ptrs := make([]any, len(cols))
+			for i := range vals {
+				ptrs[i] = &vals[i]
+			}
+			if err := rows.Scan(ptrs...); err != nil {
+				t.Fatal(err)
+			}
+			fmt.Fprintf(&out, "%v\n", vals)
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		if out.Len() == 0 {
+			t.Fatal("no rows for " + q)
+		}
+		return out.String()
 	}
-	before := row()
+	qs := []string{
+		`SELECT * FROM tokens`,
+		`SELECT id,password_hash,password_changed_at,totp_enabled,totp_last_step FROM admin`,
+		`SELECT * FROM sessions`,
+	}
+	var before []string
+	for _, q := range qs {
+		before = append(before, dump(q))
+	}
 	b := r.appendKey(t)
 	if err := r.v.Rotate(ctx, b.Fingerprint()); err != nil {
 		t.Fatal(err)
 	}
-	if row() != before {
-		t.Fatal("token changed")
+	for i, q := range qs {
+		if dump(q) != before[i] {
+			t.Fatalf("changed: %s", q)
+		}
 	}
 }
