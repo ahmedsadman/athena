@@ -164,8 +164,9 @@ func parseValue(s string, i int) (value string, next, nlines int, msg string) {
 		k++
 	}
 	if !closed {
-		end := eolFrom(i)
-		return "", min(end+1, len(s)), 1, "unterminated quote"
+		// Consume the rest of the input: later lines are likely part of the
+		// same value (e.g. a PEM) and must never be parsed as keys.
+		return "", len(s), 1, "unterminated quote"
 	}
 	end := eolFrom(k + 1)
 	nl := strings.Count(s[j:k], "\n") + 1
