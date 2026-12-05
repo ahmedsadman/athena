@@ -73,3 +73,35 @@ func TestClientIPMappedAndBadRemote(t *testing.T) {
 		t.Fatalf("expected zero, got %v", got)
 	}
 }
+
+func TestClientIPLazyXFFParsing(t *testing.T) {
+	trusted := []netip.Prefix{netip.MustParsePrefix("172.16.0.0/12")}
+	peer := netip.MustParseAddr("172.18.0.2")
+	real := netip.MustParseAddr("198.51.100.7")
+	cases := []struct {
+		name, xff string
+		want      netip.Addr
+	}{
+		{"garbage left of untrusted", "garbage, 198.51.100.7", real},
+		{"garbage rightmost", "198.51.100.7, garbage", peer},
+		{"empty left of untrusted", ",198.51.100.7", real},
+		{"empty reached", "198.51.100.7,,172.18.0.9", peer},
+		{"whitespace", "  6.6.6.6 ,   198.51.100.7  ", real},
+		{"all trusted unparseable leftmost", "garbage, 172.18.0.5", peer},
+	}
+	for _, c := range cases {
+		if got := ClientIP(req("172.18.0.2:1", c.xff), trusted); got != c.want {
+			t.Errorf("%s: got %v want %v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestClientIPMultipleXFFHeaders(t *testing.T) {
+	trusted := []netip.Prefix{netip.MustParsePrefix("172.16.0.0/12")}
+	r := req("172.18.0.2:1", "")
+	r.Header.Add("X-Forwarded-For", "6.6.6.6")
+	r.Header.Add("X-Forwarded-For", "198.51.100.7")
+	if got := ClientIP(r, trusted); got != netip.MustParseAddr("198.51.100.7") {
+		t.Fatalf("got %v", got)
+	}
+}

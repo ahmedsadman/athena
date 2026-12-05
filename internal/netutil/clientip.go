@@ -11,7 +11,7 @@ import (
 // ClientIP resolves the client address of r. X-Forwarded-For is honoured only
 // when the TCP peer lies inside trusted; the header is then walked right to
 // left and the first untrusted address wins (leftmost if all are trusted).
-// Unparseable header entries cause the peer to be returned. If RemoteAddr
+// An unparseable entry reached during that walk causes the peer to be returned. If RemoteAddr
 // cannot be parsed, the zero Addr is returned.
 func ClientIP(r *http.Request, trusted []netip.Prefix) netip.Addr {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
@@ -31,20 +31,19 @@ func ClientIP(r *http.Request, trusted []netip.Prefix) netip.Addr {
 		return peer
 	}
 	parts := strings.Split(xff, ",")
-	addrs := make([]netip.Addr, len(parts))
-	for i, p := range parts {
-		a, err := netip.ParseAddr(strings.TrimSpace(p))
+	// Parse lazily, right to left: entries left of the first untrusted
+	// address are attacker-controlled and must not affect the result.
+	for i := len(parts) - 1; i >= 0; i-- {
+		a, err := netip.ParseAddr(strings.TrimSpace(parts[i]))
 		if err != nil {
 			return peer
 		}
-		addrs[i] = a.Unmap()
-	}
-	for i := len(addrs) - 1; i >= 0; i-- {
-		if !isTrusted(addrs[i], trusted) {
-			return addrs[i]
+		a = a.Unmap()
+		if !isTrusted(a, trusted) || i == 0 {
+			return a
 		}
 	}
-	return addrs[0]
+	return peer
 }
 
 func isTrusted(a netip.Addr, trusted []netip.Prefix) bool {
