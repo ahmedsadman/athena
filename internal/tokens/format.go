@@ -35,8 +35,8 @@ func generate() (string, error) {
 	return tokenPrefix + string(body), nil
 }
 
-// wellFormed reports whether s matches ^ath_[0-9A-Za-z]{43}$.
-func wellFormed(s string) bool {
+// WellFormed reports whether s matches ^ath_[0-9A-Za-z]{43}$.
+func WellFormed(s string) bool {
 	if len(s) != tokenLen || s[:len(tokenPrefix)] != tokenPrefix {
 		return false
 	}

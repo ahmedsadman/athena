@@ -142,7 +142,7 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (string, Token, er
 
 // Authenticate validates a presented token. On success the reason is empty.
 func (s *Service) Authenticate(ctx context.Context, plaintext string, ip netip.Addr) (Token, RejectReason, error) {
-	if !wellFormed(plaintext) {
+	if !WellFormed(plaintext) {
 		return Token{}, ReasonUnknown, nil
 	}
 	row := s.st.DB.QueryRowContext(ctx, `SELECT `+cols+` FROM tokens WHERE token_hash = ?`, hashToken(plaintext))

@@ -3,6 +3,7 @@ package api
 
 import (
 	"encoding/json"
+	"log"
 	"net/http"
 	"net/netip"
 	"strings"
@@ -28,9 +29,15 @@ type Handler struct {
 func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/secrets", h.secrets)
 	mux.HandleFunc("GET /up", h.up)
+	mux.HandleFunc("HEAD /api/secrets", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Allow", "GET")
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+	})
 }
 
 func (h *Handler) up(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	_, _ = w.Write([]byte("ok"))
 }
@@ -51,25 +58,14 @@ func bearer(r *http.Request) string {
 	return strings.TrimLeft(rest, " ")
 }
 
-// wellFormed reports whether s looks like "ath_" + 43 base62 characters.
-func wellFormed(s string) bool {
-	if len(s) != 47 || s[:4] != "ath_" {
-		return false
-	}
-	for i := 4; i < len(s); i++ {
-		c := s[i]
-		if !(c >= '0' && c <= '9' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z') {
-			return false
-		}
-	}
-	return true
-}
-
 func (h *Handler) secrets(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	ctx := r.Context()
 	ip := netutil.ClientIP(r, h.TrustedProxies)
-	key := ip.String()
+	key, ipStr := "invalid", ""
+	if ip.IsValid() {
+		key, ipStr = ip.String(), ip.String()
+	}
 	if h.Limiter.Locked(key) {
 		writeError(w, http.StatusTooManyRequests, "rate limited")
 		return
@@ -82,19 +78,23 @@ func (h *Handler) secrets(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if reason != "" {
-		base := audit.Entry{IP: ip.String(), UserAgent: r.UserAgent()}
+		base := audit.Entry{IP: ipStr, UserAgent: r.UserAgent()}
 		if h.Limiter.Fail(key) {
 			e := base
 			e.ActorType, e.Event = audit.ActorAnonymous, audit.APIRateLimited
-			_ = h.Audit.Log(ctx, nil, e)
+			if err := h.Audit.Log(ctx, nil, e); err != nil {
+				log.Printf("api: audit %s failed: %v", e.Event, err)
+			}
 		}
 		e := base
 		e.ActorType, e.Event = audit.ActorAnonymous, audit.TokenRejected
-		if wellFormed(presented) {
+		if tokens.WellFormed(presented) {
 			e.Detail = tokens.DisplayPrefix(presented)
 		}
 		e.Meta = map[string]any{"reason": string(reason)}
-		_ = h.Audit.Log(ctx, nil, e)
+		if err := h.Audit.Log(ctx, nil, e); err != nil {
+			log.Printf("api: audit %s failed: %v", e.Event, err)
+		}
 		writeError(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
@@ -140,7 +140,7 @@ func (h *Handler) secrets(w http.ResponseWriter, r *http.Request) {
 	// Audit before writing any value; a failed audit write must not leak secrets.
 	if err := h.Audit.Log(ctx, nil, audit.Entry{
 		ActorType: audit.ActorToken, ActorLabel: tok.Name, Event: audit.SecretsRead,
-		Project: project, Environment: env, IP: ip.String(), UserAgent: r.UserAgent(),
+		Project: project, Environment: env, IP: ipStr, UserAgent: r.UserAgent(),
 		Meta: map[string]any{"format": format},
 	}); err != nil {
 		writeError(w, http.StatusInternalServerError, "internal error")
