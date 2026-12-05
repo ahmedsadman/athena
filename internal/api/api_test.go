@@ -26,16 +26,15 @@ const pem = "-----BEGIN KEY-----\nabc def\n-----END KEY-----"
 var ctx = context.Background()
 
 type env struct {
-	h        *Handler
-	mux      *http.ServeMux
-	tokens   *tokens.Service
-	audit    *audit.Logger
-	vault    *vault.Vault
-	st       *store.Store
-	prodID   int64
-	stagID   int64
-	prodTok  string
-	prodTokT tokens.Token
+	mux     *http.ServeMux
+	tokens  *tokens.Service
+	limiter *ratelimit.FailureLimiter
+	audit   *audit.Logger
+	vault   *vault.Vault
+	st      *store.Store
+	prodID  int64
+	stagID  int64
+	prodTok string
 }
 
 func setup(t *testing.T, maxFail int) *env {
@@ -69,11 +68,11 @@ func setup(t *testing.T, maxFail int) *env {
 	}
 	ts := tokens.NewService(st)
 	e := &env{tokens: ts, audit: audit.NewLogger(st), vault: v, st: st, prodID: prod.ID, stagID: stag.ID}
-	e.prodTok, e.prodTokT = e.mkToken(t, "ci", prod.ID, nil, nil)
-	e.h = &Handler{Tokens: ts, Vault: v, Audit: e.audit,
-		Limiter: ratelimit.NewFailureLimiter(maxFail, time.Minute, time.Minute, time.Now)}
+	e.prodTok, _ = e.mkToken(t, "ci", prod.ID, nil, nil)
+	e.limiter = ratelimit.NewFailureLimiter(maxFail, time.Minute, time.Minute, time.Now)
+	h := &Handler{Tokens: ts, Vault: v, Audit: e.audit, Limiter: e.limiter}
 	e.mux = http.NewServeMux()
-	e.h.Register(e.mux)
+	h.Register(e.mux)
 	return e
 }
 
@@ -218,9 +217,17 @@ func TestReadAudited(t *testing.T) {
 		r.Project != "billing-api" || r.Environment != "prod" || r.Meta["format"] != "json" {
 		t.Fatalf("audit %+v", r)
 	}
-	var meta string
-	if err := e.st.DB.QueryRow(`SELECT meta_json FROM audit_log WHERE event='secrets.read'`).Scan(&meta); err != nil {
+	if r.IP != "192.0.2.1" || r.UserAgent != "test-agent" {
+		t.Fatalf("ip/ua %q %q", r.IP, r.UserAgent)
+	}
+	var meta, detail, label string
+	if err := e.st.DB.QueryRow(`SELECT meta_json, detail, actor_label FROM audit_log WHERE event='secrets.read'`).Scan(&meta, &detail, &label); err != nil {
 		t.Fatal(err)
+	}
+	for _, f := range []string{detail, label} {
+		if strings.Contains(f, "abc def") || strings.Contains(f, "BEGIN KEY") || f == "1" {
+			t.Fatalf("column leaks value: %q", f)
+		}
 	}
 	if strings.Contains(meta, "abc def") || strings.Contains(meta, "BEGIN KEY") {
 		t.Fatalf("meta leaks: %s", meta)
@@ -235,7 +242,8 @@ func TestRateLimit429(t *testing.T) {
 		}
 	}
 	w := e.get("/api/secrets", "Bearer "+e.prodTok)
-	if w.Code != 429 || strings.TrimSpace(w.Body.String()) != `{"error":"rate limited"}` || w.Header().Get("Cache-Control") != "no-store" {
+	if w.Code != 429 || strings.TrimSpace(w.Body.String()) != `{"error":"rate limited"}` || w.Header().Get("Cache-Control") != "no-store" ||
+		w.Header().Get("Content-Type") != "application/json" {
 		t.Fatalf("%d %q", w.Code, w.Body.String())
 	}
 	e.get("/api/secrets", "Bearer nope")
@@ -257,7 +265,53 @@ func TestRateLimit429(t *testing.T) {
 func TestUp(t *testing.T) {
 	e := setup(t, 10)
 	w := e.get("/up", "")
-	if w.Code != 200 || w.Body.String() != "ok" || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/plain") {
+	if w.Code != 200 || w.Body.String() != "ok" || w.Header().Get("Cache-Control") != "no-store" || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/plain") {
 		t.Fatalf("%d %q %q", w.Code, w.Body.String(), w.Header().Get("Content-Type"))
+	}
+}
+
+func TestAuditFailureReturns500WithoutValues(t *testing.T) {
+	e := setup(t, 10)
+	if _, err := e.st.DB.Exec(`DROP TABLE audit_log`); err != nil {
+		t.Fatal(err)
+	}
+	w := e.get("/api/secrets", "Bearer "+e.prodTok)
+	if w.Code != 500 || strings.TrimSpace(w.Body.String()) != `{"error":"internal error"}` {
+		t.Fatalf("%d %q", w.Code, w.Body.String())
+	}
+	if strings.Contains(w.Body.String(), "abc def") || strings.Contains(w.Body.String(), "A=") {
+		t.Fatal("body leaks values")
+	}
+}
+
+func TestAuthenticateErrorIs500AndNotCounted(t *testing.T) {
+	e := setup(t, 1)
+	if _, err := e.st.DB.Exec(`DROP TABLE tokens`); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 3; i++ {
+		w := e.get("/api/secrets", "Bearer "+e.prodTok)
+		if w.Code != 500 || strings.TrimSpace(w.Body.String()) != `{"error":"internal error"}` {
+			t.Fatalf("req %d: %d %q", i, w.Code, w.Body.String())
+		}
+	}
+	if e.limiter.Locked("192.0.2.1") {
+		t.Fatal("db error counted against limiter")
+	}
+}
+
+func TestHeadNotAuditedAs405(t *testing.T) {
+	e := setup(t, 10)
+	r := httptest.NewRequest("HEAD", "/api/secrets", nil)
+	r.RemoteAddr = "192.0.2.1:4000"
+	r.Header.Set("Authorization", "Bearer "+e.prodTok)
+	w := httptest.NewRecorder()
+	e.mux.ServeHTTP(w, r)
+	if w.Code != 405 || w.Header().Get("Allow") != "GET" || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("%d %v", w.Code, w.Header())
+	}
+	var n int
+	if err := e.st.DB.QueryRow(`SELECT COUNT(*) FROM audit_log`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("audit rows %d %v", n, err)
 	}
 }
