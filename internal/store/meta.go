@@ -51,11 +51,7 @@ func ActiveKey(ctx context.Context, q Querier, ring *crypto.Keyring) (*crypto.Ma
 	}
 	k, found := ring.ByFingerprint(fp)
 	if !found {
-		short := fp
-		if len(short) > 8 {
-			short = short[:8]
-		}
-		return nil, &ActiveKeyMissingError{ShortID: short}
+		return nil, &ActiveKeyMissingError{ShortID: crypto.ShortIDOf(fp)}
 	}
 	return k, nil
 }

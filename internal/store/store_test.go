@@ -69,6 +69,26 @@ func TestPragmas(t *testing.T) {
 	if err := s.DB.QueryRow(`PRAGMA foreign_keys`).Scan(&fk); err != nil || fk != 1 {
 		t.Fatalf("foreign_keys = %d %v", fk, err)
 	}
+	var bt int
+	if err := s.DB.QueryRow(`PRAGMA busy_timeout`).Scan(&bt); err != nil || bt != 10000 {
+		t.Fatalf("busy_timeout = %d %v", bt, err)
+	}
+	ctx := context.Background()
+	res, err := s.DB.ExecContext(ctx, `INSERT INTO projects(name, created_at, updated_at) VALUES('p', 1, 1)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, _ := res.LastInsertId()
+	if _, err := s.DB.ExecContext(ctx, `INSERT INTO environments(project_id, name, dek_ct, dek_nonce, created_at, updated_at) VALUES(?, 'e', x'00', x'00', 1, 1)`, pid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.ExecContext(ctx, `DELETE FROM projects WHERE id = ?`, pid); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := s.DB.QueryRow(`SELECT count(*) FROM environments`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("environments after cascade = %d %v", n, err)
+	}
 }
 
 func TestEnsureActiveKeyFirstStart(t *testing.T) {
@@ -190,5 +210,30 @@ func TestUniqueViolationDetected(t *testing.T) {
 	}
 	if IsUniqueViolation(errors.New("x")) || IsUniqueViolation(nil) {
 		t.Fatal("false positive")
+	}
+}
+
+func TestConcurrentFreshOpen(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "fresh.db")
+	var wg sync.WaitGroup
+	stores := make([]*Store, 2)
+	errs := make([]error, 2)
+	for i := range stores {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			stores[i], errs[i] = Open(ctx, path)
+		}(i)
+	}
+	wg.Wait()
+	for i := range stores {
+		if errs[i] != nil {
+			t.Fatalf("open %d: %v", i, errs[i])
+		}
+		defer stores[i].Close()
+	}
+	if v, _, _ := GetMeta(ctx, stores[0].DB, "schema_version"); v != "1" {
+		t.Fatalf("schema_version = %q", v)
 	}
 }
