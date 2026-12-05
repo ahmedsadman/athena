@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"log"
 	"net/netip"
 	"strings"
 	"time"
@@ -153,7 +154,9 @@ func (s *Service) Authenticate(ctx context.Context, plaintext string, ip netip.A
 		return Token{}, "", err
 	}
 	now := s.now()
-	if t.RevokedAt != nil {
+	// A token without an environment scope (e.g. its environment was deleted)
+	// must never authenticate, even if revoked_at was not set.
+	if t.RevokedAt != nil || t.EnvironmentID == nil {
 		return t, ReasonRevoked, nil
 	}
 	if t.ExpiresAt != nil && !now.Before(*t.ExpiresAt) {
@@ -177,7 +180,8 @@ func (s *Service) Authenticate(ctx context.Context, plaintext string, ip netip.A
 		ipStr = ip.String()
 	}
 	if _, err := s.st.DB.ExecContext(ctx, `UPDATE tokens SET last_used_at = ?, last_used_ip = ? WHERE id = ?`, now.Unix(), ipStr, t.ID); err != nil {
-		return Token{}, "", err
+		// Bookkeeping only: do not fail an otherwise valid authentication.
+		log.Printf("tokens: updating last_used for token id %d failed: %v", t.ID, err)
 	}
 	u := now.UTC()
 	t.LastUsedAt, t.LastUsedIP = &u, ipStr
