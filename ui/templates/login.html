@@ -1,0 +1,28 @@
+{{define "title"}}Log in · Athena{{end}}
+
+{{define "content"}}
+<div class="box login-box">
+  <div class="logo logo-lg">ath<span>e</span>na</div>
+  {{- with .Data}}
+  {{- if .NotSetUp}}
+  <p class="banner banner-warn">Athena isn't set up yet. Run <code>athena set-password</code> in the container.</p>
+  {{- else}}
+  {{- if .Error}}
+  <p class="banner banner-error" role="alert">{{.Error}}</p>
+  {{- end}}
+  <form method="post" action="/login">
+    <label class="lbl" for="password">Password</label>
+    <input class="f" id="password" name="password" type="password" autocomplete="current-password" required autofocus>
+    {{- if .TOTP}}
+    <label class="lbl" for="code">Authenticator code</label>
+    <input class="f" id="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="123 456" required>
+    <div class="hint">Or enter one of your recovery codes.</div>
+    {{- end}}
+    <div class="form-actions">
+      <button class="btn btn-primary btn-block" type="submit">Unlock</button>
+    </div>
+  </form>
+  {{- end}}
+  {{- end}}
+</div>
+{{end}}
