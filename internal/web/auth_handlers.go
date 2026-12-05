@@ -1,0 +1,151 @@
+package web
+
+import (
+	"errors"
+	"log"
+	"net/http"
+	"time"
+
+	"athena/internal/audit"
+	"athena/internal/auth"
+)
+
+const (
+	msgInvalidCredentials = "Invalid credentials"
+	msgLocked             = "Too many failed attempts. Try again in 15 minutes."
+)
+
+// loginData is the login page's view data.
+type loginData struct {
+	NotSetUp bool
+	TOTP     bool
+	Error    string
+}
+
+// currentSession returns the live session for the request cookie, if any.
+func (s *server) currentSession(r *http.Request) (auth.Session, bool) {
+	c, err := r.Cookie(s.cookieName)
+	if err != nil || c.Value == "" {
+		return auth.Session{}, false
+	}
+	sess, err := s.app.Sessions.Get(r.Context(), c.Value)
+	if err != nil {
+		return auth.Session{}, false
+	}
+	return sess, true
+}
+
+// renderLogin renders the login page in the right state for the admin account.
+func (s *server) renderLogin(w http.ResponseWriter, r *http.Request, status int, errMsg string) {
+	ctx := r.Context()
+	setUp, err := s.app.Admin.IsSetUp(ctx)
+	if err != nil {
+		log.Printf("web: login state: %v", err)
+		http.Error(w, "Internal error", http.StatusInternalServerError)
+		return
+	}
+	d := loginData{NotSetUp: !setUp, Error: errMsg}
+	if setUp {
+		if d.TOTP, err = s.app.Admin.TOTPEnabled(ctx); err != nil {
+			log.Printf("web: login state: %v", err)
+			http.Error(w, "Internal error", http.StatusInternalServerError)
+			return
+		}
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	s.render(w, r, status, "login", d)
+}
+
+func (s *server) loginPage(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.currentSession(r); ok {
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+		return
+	}
+	s.renderLogin(w, r, http.StatusOK, "")
+}
+
+func (s *server) loginSubmit(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	ipStr := s.ipString(r)
+	key := ipStr
+	if key == "" {
+		key = "invalid"
+	}
+	if s.loginLimiter.Locked(key) {
+		s.renderLogin(w, r, http.StatusTooManyRequests, msgLocked)
+		return
+	}
+	if d := s.throttle.Delay(); d > 0 {
+		t := time.NewTimer(d)
+		select {
+		case <-t.C:
+		case <-ctx.Done():
+			t.Stop()
+			return
+		}
+	}
+
+	res, err := s.app.Admin.Authenticate(ctx, r.PostFormValue("password"), r.PostFormValue("code"))
+	switch {
+	case errors.Is(err, auth.ErrNotSetUp):
+		s.renderLogin(w, r, http.StatusServiceUnavailable, "")
+		return
+	case errors.Is(err, auth.ErrInvalidCredentials):
+		lockedNow := s.loginLimiter.Fail(key)
+		s.throttle.Fail()
+		anon := audit.Entry{ActorType: audit.ActorAnonymous, IP: ipStr}
+		e := anon
+		e.Event = audit.LoginFailed
+		s.audit(r, e)
+		if lockedNow {
+			e = anon
+			e.Event = audit.LoginLocked
+			s.audit(r, e)
+		}
+		s.renderLogin(w, r, http.StatusUnauthorized, msgInvalidCredentials)
+		return
+	case err != nil:
+		log.Printf("web: authenticate: %v", err)
+		http.Error(w, "Internal error", http.StatusInternalServerError)
+		return
+	}
+
+	s.loginLimiter.Reset(key)
+	// Drop any session the browser still holds; every login gets a new ID.
+	if old, ok := s.currentSession(r); ok {
+		if err := s.app.Sessions.Delete(ctx, old.IDHash); err != nil {
+			log.Printf("web: delete previous session: %v", err)
+		}
+	}
+	cookie, _, err := s.app.Sessions.Create(ctx, ipStr, r.UserAgent())
+	if err != nil {
+		log.Printf("web: create session: %v", err)
+		http.Error(w, "Internal error", http.StatusInternalServerError)
+		return
+	}
+	s.setSessionCookie(w, cookie, 0)
+	s.audit(r, audit.Entry{Event: audit.LoginSucceeded, IP: ipStr})
+	if res.UsedRecoveryCode {
+		s.audit(r, audit.Entry{Event: audit.RecoveryCodeUsed, IP: ipStr})
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
+
+func (s *server) logout(w http.ResponseWriter, r *http.Request) {
+	sess := sessionFrom(r)
+	if err := s.app.Sessions.Delete(r.Context(), sess.IDHash); err != nil {
+		log.Printf("web: delete session: %v", err)
+		http.Error(w, "Internal error", http.StatusInternalServerError)
+		return
+	}
+	s.setSessionCookie(w, "", -1)
+	s.audit(r, audit.Entry{Event: audit.Logout})
+	if isHTMX(r) {
+		// XHR would follow a 303 and swap the login page into the current one.
+		w.Header().Set("HX-Redirect", "/login")
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	http.Redirect(w, r, "/login", http.StatusSeeOther)
+}

@@ -1,0 +1,46 @@
+{{define "layout" -}}
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+{{/* The Referrer-Policy header is no-referrer; under it browsers send
+     "Origin: null" on plain form POSTs, which checkOrigin rejects. same-origin
+     keeps the real Origin on same-origin submissions and still sends nothing
+     cross-origin. */ -}}
+<meta name="referrer" content="same-origin">
+<meta name="csrf-token" content="{{.CSRF}}">
+<meta name="htmx-config" content='{"allowEval":false,"includeIndicatorStyles":false,"allowScriptTags":false,"selfRequestsOnly":true}'>
+<title>{{block "title" .}}Athena{{end}}</title>
+<link rel="stylesheet" href="/static/athena.css">
+<script src="/static/htmx.min.js" defer></script>
+<script src="/static/app.js" defer></script>
+</head>
+<body hx-headers='{"X-CSRF-Token":"{{.CSRF}}"}'>
+{{- if .Authed}}
+<header class="topbar">
+  <a class="logo" href="/">ath<span>e</span>na</a>
+  <nav class="topnav">
+    <a href="/tokens"{{if hasPrefix .Path "/tokens"}} aria-current="page"{{end}}>Tokens</a>
+    <a href="/audit"{{if hasPrefix .Path "/audit"}} aria-current="page"{{end}}>Audit log</a>
+    <a href="/settings"{{if hasPrefix .Path "/settings"}} aria-current="page"{{end}}>Settings</a>
+    <form method="post" action="/logout" class="inline">
+      <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+      <button type="submit" class="linklike">Log out</button>
+    </form>
+  </nav>
+</header>
+<div class="shell">
+  <main id="main" class="main">
+{{template "content" .}}
+  </main>
+</div>
+{{- else}}
+<main id="main" class="auth-main">
+{{template "content" .}}
+</main>
+{{- end}}
+<div id="dialog"></div>
+</body>
+</html>
+{{- end}}

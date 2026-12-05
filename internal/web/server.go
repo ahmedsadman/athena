@@ -1,0 +1,150 @@
+// Package web serves the htmx admin UI and mounts the consumer API.
+package web
+
+import (
+	"errors"
+	"io/fs"
+	"log"
+	"net/http"
+	"net/netip"
+	"strings"
+	"time"
+
+	"athena/internal/api"
+	"athena/internal/app"
+	"athena/internal/audit"
+	"athena/internal/netutil"
+	"athena/internal/ratelimit"
+	"athena/ui"
+)
+
+// Deps are the collaborators of the web handler.
+type Deps struct {
+	App          *app.App
+	API          *api.Handler
+	LoginLimiter *ratelimit.FailureLimiter
+	Throttle     *ratelimit.GlobalThrottle
+}
+
+type server struct {
+	app          *app.App
+	api          *api.Handler
+	loginLimiter *ratelimit.FailureLimiter
+	throttle     *ratelimit.GlobalThrottle
+	pages        *templates
+	cookieName   string
+	secureCookie bool
+	origin       string // scheme://host[:port] of BaseURL
+}
+
+// NewFromApp builds the production rate limiters and API handler, then New.
+func NewFromApp(a *app.App) (http.Handler, error) {
+	return New(Deps{
+		App: a,
+		API: &api.Handler{
+			Tokens:         a.Tokens,
+			Vault:          a.Vault,
+			Audit:          a.Audit,
+			Limiter:        ratelimit.NewFailureLimiter(30, 5*time.Minute, 5*time.Minute, time.Now),
+			TrustedProxies: a.Cfg.TrustedProxies,
+		},
+		LoginLimiter: ratelimit.NewFailureLimiter(5, 15*time.Minute, 15*time.Minute, time.Now),
+		Throttle:     ratelimit.NewGlobalThrottle(20, time.Minute, 2*time.Second, 10*time.Second, time.Now),
+	})
+}
+
+// New returns the root handler: securityHeaders around the route mux.
+func New(d Deps) (http.Handler, error) {
+	if d.App == nil || d.API == nil || d.LoginLimiter == nil || d.Throttle == nil {
+		return nil, errors.New("web: incomplete dependencies")
+	}
+	if d.App.Cfg.BaseURL == nil {
+		return nil, errors.New("web: BaseURL is required")
+	}
+	pages, err := parseTemplates(ui.Templates)
+	if err != nil {
+		return nil, err
+	}
+	s := &server{
+		app:          d.App,
+		api:          d.API,
+		loginLimiter: d.LoginLimiter,
+		throttle:     d.Throttle,
+		pages:        pages,
+		cookieName:   "__Host-athena_session",
+		secureCookie: true,
+		origin:       originOf(d.App.Cfg.BaseURL.Scheme, d.App.Cfg.BaseURL.Host),
+	}
+	if d.App.Cfg.InsecureCookies {
+		s.cookieName, s.secureCookie = "athena_session", false
+		log.Printf("WARNING: ATHENA_INSECURE_COOKIES is set: session cookies are sent without Secure. Use only for local development over plain HTTP.")
+	}
+	return s.routes()
+}
+
+func (s *server) routes() (http.Handler, error) {
+	static, err := fs.Sub(ui.Static, "static")
+	if err != nil {
+		return nil, err
+	}
+	mux := http.NewServeMux()
+
+	// Public routes.
+	mux.Handle("GET /static/", http.StripPrefix("/static/", noDirListing(http.FileServerFS(static))))
+	s.api.Register(mux) // GET /api/secrets, HEAD /api/secrets, GET /up
+	mux.HandleFunc("GET /login", s.loginPage)
+	mux.Handle("POST /login", s.checkOrigin(http.HandlerFunc(s.loginSubmit)))
+
+	// Authenticated routes.
+	s.handle(mux, "GET /{$}", s.home)
+	s.handle(mux, "POST /logout", s.logout)
+
+	return s.securityHeaders(mux), nil
+}
+
+// handle registers an authenticated route: requireSession → noStore, plus
+// checkOrigin and requireCSRF for POST.
+func (s *server) handle(mux *http.ServeMux, pattern string, h http.HandlerFunc) {
+	var handler http.Handler = h
+	if strings.HasPrefix(pattern, http.MethodPost+" ") {
+		handler = s.checkOrigin(s.requireSession(noStore(s.requireCSRF(handler))))
+	} else {
+		handler = s.requireSession(noStore(handler))
+	}
+	mux.Handle(pattern, handler)
+}
+
+// home is a temporary authenticated landing page (replaced in Task 14).
+func (s *server) home(w http.ResponseWriter, r *http.Request) {
+	s.render(w, r, http.StatusOK, "home", nil)
+}
+
+// clientIP resolves the request's client address honouring trusted proxies.
+func (s *server) clientIP(r *http.Request) netip.Addr {
+	return netutil.ClientIP(r, s.app.Cfg.TrustedProxies)
+}
+
+// ipString returns the client IP for storage, or "" if it is unknown.
+func (s *server) ipString(r *http.Request) string {
+	if ip := s.clientIP(r); ip.IsValid() {
+		return ip.String()
+	}
+	return ""
+}
+
+// audit logs e, defaulting the actor to admin and filling IP and user agent.
+// Failures are logged to stderr and never fail the request.
+func (s *server) audit(r *http.Request, e audit.Entry) {
+	if e.ActorType == "" {
+		e.ActorType = audit.ActorAdmin
+	}
+	if e.IP == "" {
+		e.IP = s.ipString(r)
+	}
+	if e.UserAgent == "" {
+		e.UserAgent = r.UserAgent()
+	}
+	if err := s.app.Audit.Log(r.Context(), nil, e); err != nil {
+		log.Printf("web: audit %s failed: %v", e.Event, err)
+	}
+}

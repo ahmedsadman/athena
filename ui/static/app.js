@@ -1,0 +1,83 @@
+// Athena UI behaviours. Loaded as an external script (CSP script-src 'self').
+(function () {
+  "use strict";
+
+  function csrfToken() {
+    var m = document.querySelector('meta[name="csrf-token"]');
+    return m ? m.getAttribute("content") : "";
+  }
+
+  function closeDialog() {
+    var d = document.getElementById("dialog");
+    if (d) d.innerHTML = "";
+  }
+
+  function flash(btn, text) {
+    if (btn.dataset.copyLabel === undefined) btn.dataset.copyLabel = btn.textContent;
+    clearTimeout(btn._copyTimer);
+    btn.textContent = text;
+    btn.classList.toggle("copied", text === "Copied");
+    btn._copyTimer = setTimeout(function () {
+      btn.textContent = btn.dataset.copyLabel;
+      btn.classList.remove("copied");
+    }, 2000);
+  }
+
+  // Fetch the value with a CSRF-protected POST (the server audits it).
+  function fetchValue(url) {
+    return fetch(url, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "X-CSRF-Token": csrfToken() }
+    }).then(function (r) {
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      return r.text();
+    });
+  }
+
+  function copy(btn) {
+    var url = btn.getAttribute("data-copy-url");
+    var done;
+    if (window.ClipboardItem && navigator.clipboard && navigator.clipboard.write) {
+      // Passing a promise keeps the user activation for the async fetch (Safari).
+      var blob = fetchValue(url).then(function (t) {
+        return new Blob([t], { type: "text/plain" });
+      });
+      done = navigator.clipboard.write([new ClipboardItem({ "text/plain": blob })]);
+    } else if (navigator.clipboard) {
+      done = fetchValue(url).then(function (t) {
+        return navigator.clipboard.writeText(t);
+      });
+    } else {
+      done = Promise.reject(new Error("clipboard unavailable"));
+    }
+    done.then(
+      function () { flash(btn, "Copied"); },
+      function () { flash(btn, "Copy failed"); }
+    );
+  }
+
+  document.addEventListener("click", function (ev) {
+    var t = ev.target;
+    if (!(t instanceof Element)) return;
+    var btn = t.closest("[data-copy-url]");
+    if (btn) {
+      ev.preventDefault();
+      copy(btn);
+      return;
+    }
+    if (t.closest("[data-close-dialog]")) {
+      ev.preventDefault();
+      closeDialog();
+      return;
+    }
+    // A click on the dimmed backdrop itself closes the dialog.
+    if (t.classList.contains("scrim") && t.closest("#dialog")) {
+      closeDialog();
+    }
+  });
+
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape") closeDialog();
+  });
+})();
