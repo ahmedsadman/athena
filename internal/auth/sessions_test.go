@@ -43,7 +43,10 @@ func TestSessionIdleAndAbsoluteExpiry(t *testing.T) {
 func TestSessionLastSeenThrottled(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
-	cookie, s0, _ := e.sess.Create(ctx, "ip", "ua")
+	cookie, s0, err := e.sess.Create(ctx, "ip", "ua")
+	if err != nil {
+		t.Fatal(err)
+	}
 	*e.clock = e.clock.Add(30 * time.Second)
 	s, err := e.sess.Get(ctx, cookie)
 	if err != nil || !s.LastSeenAt.Equal(s0.LastSeenAt) {
@@ -85,9 +88,15 @@ func TestSessionStoredHashed(t *testing.T) {
 func TestSessionListDeletePurge(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
-	_, a, _ := e.sess.Create(ctx, "a", "")
+	_, a, err := e.sess.Create(ctx, "a", "")
+	if err != nil {
+		t.Fatal(err)
+	}
 	*e.clock = e.clock.Add(time.Minute)
-	_, b, _ := e.sess.Create(ctx, "b", "")
+	_, b, err := e.sess.Create(ctx, "b", "")
+	if err != nil {
+		t.Fatal(err)
+	}
 	l, _ := e.sess.List(ctx)
 	if len(l) != 2 || l[0].IDHash != b.IDHash {
 		t.Fatalf("order: %+v", l)
@@ -101,7 +110,9 @@ func TestSessionListDeletePurge(t *testing.T) {
 	if l, _ := e.sess.List(ctx); len(l) != 0 {
 		t.Fatal("DeleteAllExcept left rows")
 	}
-	e.sess.Create(ctx, "c", "")
+	if _, _, err := e.sess.Create(ctx, "c", ""); err != nil {
+		t.Fatal(err)
+	}
 	*e.clock = e.clock.Add(13 * time.Hour)
 	if n, err := e.sess.PurgeExpired(ctx); err != nil || n != 1 {
 		t.Fatalf("purged %d %v", n, err)

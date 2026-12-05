@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -74,6 +76,54 @@ func (e *env) enableTOTP(t *testing.T) (string, []string) {
 	return secret, codes
 }
 
+func mustSetPassword(t *testing.T, e *env, pw string) {
+	t.Helper()
+	if err := e.admin.SetPassword(context.Background(), pw); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// wrongCode returns a 6-digit code matching none of the steps in the +-1 window.
+func wrongCode(t *testing.T, secret string, now time.Time) string {
+	t.Helper()
+	valid := map[string]bool{}
+	for d := -1; d <= 1; d++ {
+		valid[codeAt(t, secret, now.Add(time.Duration(d)*30*time.Second))] = true
+	}
+	for i := 0; i < 1000000; i++ {
+		c := fmt.Sprintf("%06d", i)
+		if !valid[c] {
+			return c
+		}
+	}
+	t.Fatal("no wrong code")
+	return ""
+}
+
+func TestAuthenticateOverlongPassword(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	mustSetPassword(t, e, testPW)
+	long := strings.Repeat("a", 4097)
+	if _, err := e.admin.Authenticate(ctx, long, ""); err != ErrInvalidCredentials {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestEnableTOTPSentinels(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	mustSetPassword(t, e, testPW)
+	if _, err := e.admin.RegenerateRecoveryCodes(ctx); !errors.Is(err, ErrTOTPNotEnabled) {
+		t.Fatalf("regen: %v", err)
+	}
+	secret, _ := e.enableTOTP(t)
+	*e.clock = e.clock.Add(time.Minute)
+	if _, err := e.admin.EnableTOTP(ctx, secret, codeAt(t, secret, *e.clock)); !errors.Is(err, ErrTOTPAlreadyEnabled) {
+		t.Fatalf("enable: %v", err)
+	}
+}
+
 func TestNotSetUp(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
@@ -129,7 +179,7 @@ func TestAuthenticateRehashesWeakHash(t *testing.T) {
 func TestSetPasswordKillsAllSessions(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
-	e.admin.SetPassword(ctx, testPW)
+	mustSetPassword(t, e, testPW)
 	for i := 0; i < 2; i++ {
 		if _, _, err := e.sess.Create(ctx, "1.2.3.4", "ua"); err != nil {
 			t.Fatal(err)
@@ -163,7 +213,7 @@ func TestAuthenticateSameErrorForAllFailures(t *testing.T) {
 	good := codeAt(t, secret, *e.clock)
 	for name, c := range map[string][2]string{
 		"wrong pw":         {"wrong password!!", good},
-		"wrong code":       {testPW, "000000"},
+		"wrong code":       {testPW, wrongCode(t, secret, *e.clock)},
 		"empty code":       {testPW, ""},
 		"junk recovery":    {testPW, "aaaaa-bbbbb"},
 		"wrong pw no code": {"wrong password!!", ""},
@@ -180,9 +230,12 @@ func TestAuthenticateSameErrorForAllFailures(t *testing.T) {
 func TestTOTPEnableFlowAndReplay(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
-	e.admin.SetPassword(ctx, testPW)
-	secret, _, _ := GenerateTOTP()
-	if _, err := e.admin.EnableTOTP(ctx, secret, "000000"); !errors.Is(err, ErrInvalidCredentials) {
+	mustSetPassword(t, e, testPW)
+	secret, _, err := GenerateTOTP()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.admin.EnableTOTP(ctx, secret, wrongCode(t, secret, *e.clock)); !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatalf("bad code: %v", err)
 	}
 	if on, _ := e.admin.TOTPEnabled(ctx); on {
@@ -253,7 +306,7 @@ func TestDisableTOTPRequiresPasswordAndCode(t *testing.T) {
 	if err := e.admin.DisableTOTP(ctx, "wrong password!!", good); !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatalf("wrong pw: %v", err)
 	}
-	if err := e.admin.DisableTOTP(ctx, testPW, "000000"); !errors.Is(err, ErrInvalidCredentials) {
+	if err := e.admin.DisableTOTP(ctx, testPW, wrongCode(t, secret, *e.clock)); !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatalf("wrong code: %v", err)
 	}
 	if on, _ := e.admin.TOTPEnabled(ctx); !on {
@@ -288,7 +341,7 @@ func TestForceDisableTOTP(t *testing.T) {
 func TestChangePasswordKeepsCurrentSession(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
-	e.admin.SetPassword(ctx, testPW)
+	mustSetPassword(t, e, testPW)
 	var hashes []string
 	for i := 0; i < 3; i++ {
 		_, s, err := e.sess.Create(ctx, "1.2.3.4", "ua")
