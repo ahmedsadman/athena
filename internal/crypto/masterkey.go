@@ -43,7 +43,15 @@ func GenerateMasterKey() string {
 func (k *MasterKey) Fingerprint() string { return k.fp }
 
 // ShortID is the first 8 chars of the fingerprint.
-func (k *MasterKey) ShortID() string { return k.fp[:8] }
+func (k *MasterKey) ShortID() string { return ShortIDOf(k.fp) }
+
+// ShortIDOf returns the short ID (first 8 chars) of a fingerprint.
+func ShortIDOf(fingerprint string) string {
+	if len(fingerprint) > 8 {
+		return fingerprint[:8]
+	}
+	return fingerprint
+}
 
 // WrapDEK encrypts a DEK under the KEK, bound to envID.
 func (k *MasterKey) WrapDEK(envID int64, dek []byte) (ct, nonce []byte, err error) {

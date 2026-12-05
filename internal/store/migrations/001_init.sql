@@ -92,5 +92,3 @@ CREATE TABLE audit_log (
 CREATE INDEX idx_audit_log_ts ON audit_log(ts);
 CREATE INDEX idx_audit_log_event ON audit_log(event);
 CREATE INDEX idx_audit_log_project ON audit_log(project);
-
-INSERT INTO meta(key, value) VALUES ('schema_version', '1');
