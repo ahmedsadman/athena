@@ -1,6 +1,7 @@
 package crypto
 
 import (
+	"encoding/base64"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,7 +23,7 @@ func TestParseKeyringConcatenatedLine(t *testing.T) {
 		t.Fatal("expected error")
 	}
 	msg := err.Error()
-	if !strings.Contains(msg, "keyring line 1") || strings.Contains(msg, k1) || strings.Contains(msg, k2) {
+	if !strings.Contains(msg, "keyring line 1: not valid base64") || strings.Contains(msg, k1) || strings.Contains(msg, k2) {
 		t.Fatalf("bad message %q", msg)
 	}
 }
@@ -90,12 +91,16 @@ func TestKeyringReloadKeepsOldOnError(t *testing.T) {
 func TestKeyringReloadPicksUpAppendedKey(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "keys")
 	k1, k2 := GenerateMasterKey(), GenerateMasterKey()
-	os.WriteFile(p, []byte(k1+"\n"), 0o600)
+	if err := os.WriteFile(p, []byte(k1+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	r, err := NewFileKeyring(p)
 	if err != nil {
 		t.Fatal(err)
 	}
-	os.WriteFile(p, []byte(k1+"\n"+k2+"\n"), 0o600)
+	if err := os.WriteFile(p, []byte(k1+"\n"+k2+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err := r.Reload(); err != nil {
 		t.Fatal(err)
 	}
@@ -107,5 +112,13 @@ func TestKeyringReloadPicksUpAppendedKey(t *testing.T) {
 func TestNewFileKeyringMissingFile(t *testing.T) {
 	if _, err := NewFileKeyring(filepath.Join(t.TempDir(), "absent")); err == nil {
 		t.Fatal("expected error")
+	}
+}
+
+func TestParseKeyringWrongLength(t *testing.T) {
+	line := base64.StdEncoding.EncodeToString(make([]byte, 16))
+	_, err := ParseKeyring(line + "\n")
+	if err == nil || err.Error() != "keyring line 1: key must be 32 bytes, got 16" {
+		t.Fatalf("got %v", err)
 	}
 }
