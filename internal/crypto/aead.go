@@ -35,9 +35,12 @@ func dekAAD(envID int64) []byte {
 var totpAAD = []byte("athena/totp/v1")
 
 func gcm(key []byte) (cipher.AEAD, error) {
+	if len(key) != 32 {
+		return nil, errors.New("key must be 32 bytes")
+	}
 	block, err := aes.NewCipher(key)
 	if err != nil {
-		return nil, errors.New("invalid key length")
+		return nil, errors.New("invalid key")
 	}
 	return cipher.NewGCM(block)
 }

@@ -2,6 +2,12 @@ package crypto
 
 import (
 	"bytes"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/hkdf"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"testing"
 )
@@ -118,7 +124,103 @@ func lower(s string) string {
 }
 
 func TestNewMasterKeyRejectsShort(t *testing.T) {
-	if _, err := NewMasterKey(make([]byte, 31)); err == nil {
-		t.Fatal("expected error")
+	for _, n := range []int{31, 33} {
+		if _, err := NewMasterKey(make([]byte, n)); err == nil {
+			t.Fatalf("len %d: expected error", n)
+		}
+	}
+}
+
+func kat(t *testing.T) (raw []byte, mkey *MasterKey) {
+	t.Helper()
+	raw = make([]byte, 32)
+	for i := range raw {
+		raw[i] = byte(i)
+	}
+	k, err := NewMasterKey(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw, k
+}
+
+func handGCMOpen(t *testing.T, key, nonce, ct []byte, aad string) []byte {
+	t.Helper()
+	b, err := aes.NewCipher(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := cipher.NewGCM(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pt, err := g.Open(nil, nonce, ct, []byte(aad))
+	if err != nil {
+		t.Fatalf("hand-built open failed: %v", err)
+	}
+	return pt
+}
+
+func TestKnownAnswerFingerprint(t *testing.T) {
+	raw, k := kat(t)
+	fpKey, err := hkdf.Key(sha256.New, raw, nil, "athena/fingerprint/v1", 32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := hmac.New(sha256.New, fpKey)
+	m.Write([]byte("athena"))
+	if want := hex.EncodeToString(m.Sum(nil)); k.Fingerprint() != want {
+		t.Fatalf("fingerprint %s want %s", k.Fingerprint(), want)
+	}
+}
+
+func TestKnownAnswerFormats(t *testing.T) {
+	raw, k := kat(t)
+	kek, err := hkdf.Key(sha256.New, raw, nil, "athena/kek/v1", 32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dek := NewDEK()
+
+	ct, n, err := SealValue(dek, 7, "K", []byte("v"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := handGCMOpen(t, dek, n, ct, "athena/secret/v1|env:7|key:K"); string(got) != "v" {
+		t.Fatalf("value %q", got)
+	}
+
+	ct, n, err = k.WrapDEK(7, dek)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := handGCMOpen(t, kek, n, ct, "athena/dek/v1|env:7"); !bytes.Equal(got, dek) {
+		t.Fatal("dek mismatch")
+	}
+
+	ct, n, err = k.SealTOTP([]byte("totp"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := handGCMOpen(t, kek, n, ct, "athena/totp/v1"); string(got) != "totp" {
+		t.Fatalf("totp %q", got)
+	}
+}
+
+func TestBadKeyLengths(t *testing.T) {
+	if _, _, err := SealValue(make([]byte, 16), 1, "K", []byte("v")); err == nil {
+		t.Fatal("16-byte key accepted by SealValue")
+	}
+	if _, err := OpenValue(make([]byte, 16), 1, "K", []byte("x"), make([]byte, 12)); !errors.Is(err, ErrDecrypt) {
+		t.Fatalf("got %v", err)
+	}
+	k := mk(t)
+	if _, _, err := k.WrapDEK(1, make([]byte, 16)); err == nil {
+		t.Fatal("16-byte dek wrapped")
+	}
+	// A 16-byte payload sealed under the KEK must not unwrap as a DEK.
+	ct, n, _ := seal(k.kek, make([]byte, 16), dekAAD(1))
+	if _, err := k.UnwrapDEK(1, ct, n); !errors.Is(err, ErrDecrypt) {
+		t.Fatalf("got %v", err)
 	}
 }

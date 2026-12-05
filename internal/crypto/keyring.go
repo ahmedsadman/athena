@@ -55,10 +55,11 @@ func ParseKeyringEnv(text string) ([]*MasterKey, error) {
 
 // Keyring is a reloadable, concurrency-safe set of master keys.
 type Keyring struct {
-	mu    sync.RWMutex
-	keys  []*MasterKey
-	load  func() (string, error)
-	parse func(string) ([]*MasterKey, error)
+	reload sync.Mutex // serializes Reload
+	mu     sync.RWMutex
+	keys   []*MasterKey
+	load   func() (string, error)
+	parse  func(string) ([]*MasterKey, error)
 }
 
 func newKeyring(load func() (string, error), parse func(string) ([]*MasterKey, error)) (*Keyring, error) {
@@ -87,6 +88,8 @@ func NewEnvKeyring(value string) (*Keyring, error) {
 
 // Reload re-reads the source. On error the previous keys are kept.
 func (r *Keyring) Reload() error {
+	r.reload.Lock()
+	defer r.reload.Unlock()
 	text, err := r.load()
 	if err != nil {
 		return err

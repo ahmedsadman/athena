@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 )
 
@@ -46,12 +47,22 @@ func (k *MasterKey) ShortID() string { return k.fp[:8] }
 
 // WrapDEK encrypts a DEK under the KEK, bound to envID.
 func (k *MasterKey) WrapDEK(envID int64, dek []byte) (ct, nonce []byte, err error) {
+	if len(dek) != 32 {
+		return nil, nil, errors.New("dek must be 32 bytes")
+	}
 	return seal(k.kek, dek, dekAAD(envID))
 }
 
 // UnwrapDEK reverses WrapDEK.
 func (k *MasterKey) UnwrapDEK(envID int64, ct, nonce []byte) ([]byte, error) {
-	return open(k.kek, ct, nonce, dekAAD(envID))
+	dek, err := open(k.kek, ct, nonce, dekAAD(envID))
+	if err != nil {
+		return nil, err
+	}
+	if len(dek) != 32 {
+		return nil, fmt.Errorf("unwrapped dek has wrong length: %w", ErrDecrypt)
+	}
+	return dek, nil
 }
 
 // SealTOTP encrypts a TOTP secret under the KEK.
