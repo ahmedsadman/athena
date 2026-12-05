@@ -1,1 +1,8 @@
 .superpowers/
+/athena
+/dist/
+*.db
+*.db-wal
+*.db-shm
+/keys/
+/data/
