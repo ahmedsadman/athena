@@ -176,3 +176,35 @@ func TestRecoveryCodes(t *testing.T) {
 		t.Error("normalization mismatch")
 	}
 }
+
+func TestVerifyPasswordRejectsHostileParams(t *testing.T) {
+	good, err := hashWithParams("correct horse battery", 8, 1, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := strings.Split(good, "$")
+	build := func(ver, params, salt, key string) string {
+		return "$argon2id$" + ver + "$" + params + "$" + salt + "$" + key
+	}
+	cases := map[string]string{
+		"over-cap m":       build("v=19", "m=2097152,t=1,p=1", parts[4], parts[5]),
+		"over-cap t":       build("v=19", "m=8,t=17,p=1", parts[4], parts[5]),
+		"trailing version": build("v=19junk", "m=8,t=1,p=1", parts[4], parts[5]),
+		"trailing params":  build("v=19", "m=8,t=1,p=1,x=2", parts[4], parts[5]),
+		"trailing digits":  build("v=19", "m=8,t=1,p=1x", parts[4], parts[5]),
+		"p overflow":       build("v=19", "m=8,t=1,p=256", parts[4], parts[5]),
+		"bad base64 salt":  build("v=19", "m=8,t=1,p=1", "!!!notbase64", parts[5]),
+		"bad base64 key":   build("v=19", "m=8,t=1,p=1", parts[4], "!!!notbase64"),
+		"short salt":       build("v=19", "m=8,t=1,p=1", "AAAA", parts[5]),
+		"short key":        build("v=19", "m=8,t=1,p=1", parts[4], "AAAA"),
+		"long key":         build("v=19", "m=8,t=1,p=1", parts[4], strings.Repeat("A", 100)),
+	}
+	for name, enc := range cases {
+		if _, _, err := VerifyPassword(enc, "correct horse battery"); err == nil {
+			t.Errorf("%s: expected error", name)
+		}
+	}
+	if ok, _, err := VerifyPassword(good, "correct horse battery"); err != nil || !ok {
+		t.Fatalf("good hash rejected: %v", err)
+	}
+}
