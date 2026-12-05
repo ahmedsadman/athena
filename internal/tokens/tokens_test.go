@@ -95,10 +95,22 @@ func TestRejectReasons(t *testing.T) {
 	past := t0.Add(-time.Hour)
 	exp, _ := mk(t, s, env, "exp", &past, nil)
 	cidr, _ := mk(t, s, env, "cidr", nil, []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")})
-	rnd, _ := mk(t, s, env, "tmp", nil, nil)
-	rnd = rnd[:4] + "A" + rnd[5:]
-	if rnd == "" {
-		t.Fatal()
+	live, _ := mk(t, s, env, "live", nil, nil)
+	last := live[len(live)-1]
+	repl := byte('0')
+	if last == '0' {
+		repl = '1'
+	}
+	unknown := live[:len(live)-1] + string(repl)
+	bothPast := t0.Add(-time.Hour)
+	revExp, ret := mk(t, s, env, "revexp", &bothPast, nil)
+	if err := s.Revoke(ctx, ret.ID, "x"); err != nil {
+		t.Fatal(err)
+	}
+	expIP, _ := mk(t, s, env, "expip", &bothPast, []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")})
+	orphan, ot := mk(t, s, env, "orphan", nil, nil)
+	if _, err := s.st.DB.ExecContext(ctx, `UPDATE tokens SET environment_id = NULL WHERE id = ?`, ot.ID); err != nil {
+		t.Fatal(err)
 	}
 	cases := []struct {
 		name, tok string
@@ -106,8 +118,12 @@ func TestRejectReasons(t *testing.T) {
 		want      RejectReason
 	}{
 		{"garbage", "garbage", ip, ReasonUnknown},
-		{"wellformed random", "ath_" + string(make([]byte, 0)) + "0123456789012345678901234567890123456789012", ip, ReasonUnknown},
+		{"wellformed random", "ath_0123456789012345678901234567890123456789012", ip, ReasonUnknown},
+		{"one char changed", unknown, ip, ReasonUnknown},
 		{"revoked", rev, ip, ReasonRevoked},
+		{"revoked and expired", revExp, ip, ReasonRevoked},
+		{"expired and ip not allowed", expIP, ip, ReasonExpired},
+		{"no environment", orphan, ip, ReasonRevoked},
 		{"expired", exp, ip, ReasonExpired},
 		{"ip", cidr, ip, ReasonIPNotAllowed},
 		{"ip ok", cidr, netip.MustParseAddr("10.1.1.1"), ""},
