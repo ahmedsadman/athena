@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
+
+	"athena/internal/validate"
 )
 
 func TestDiffImportClassification(t *testing.T) {
@@ -90,5 +93,19 @@ func TestCopyIntoNonEmptyFails(t *testing.T) {
 	mustPut(t, v, dst.ID, "X", "1")
 	if _, err := v.CopyEnvironment(ctx, src.ID, dst.ID); !errors.Is(err, ErrNotEmpty) {
 		t.Fatalf("got %v", err)
+	}
+}
+
+func TestApplyImportReportsFirstInvalidKey(t *testing.T) {
+	v, _, _ := newTestVault(t)
+	p := mustProject(t, v, "p", "dev")
+	e := mustEnv(t, v, p, "dev")
+	_, _, err := v.ApplyImport(ctx, e.ID, map[string]string{"zeta bad": "s3cret", "alpha bad": "s3cret", "OK": "1"})
+	if err == nil || !strings.Contains(err.Error(), "alpha bad") || strings.Contains(err.Error(), "zeta bad") || strings.Contains(err.Error(), "s3cret") {
+		t.Fatalf("got %v", err)
+	}
+	var ve *validate.Error
+	if !errors.As(err, &ve) {
+		t.Fatalf("not a validate.Error: %v", err)
 	}
 }
