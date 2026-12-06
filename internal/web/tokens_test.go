@@ -243,16 +243,16 @@ func TestSnippetsContainBaseURL(t *testing.T) {
 // githubRunBody extracts and dedents the `run: |` block of the GitHub snippet.
 func githubRunBody(t *testing.T, snippet string) string {
 	t.Helper()
-	_, rest, ok := strings.Cut(snippet, "    run: |\n")
+	_, rest, ok := strings.Cut(snippet, "  run: |\n")
 	if !ok {
 		t.Fatal("no run block")
 	}
 	var out []string
 	for _, l := range strings.Split(rest, "\n") {
-		if l != "" && !strings.HasPrefix(l, "      ") {
+		if l != "" && !strings.HasPrefix(l, "    ") {
 			break
 		}
-		out = append(out, strings.TrimPrefix(l, "      "))
+		out = append(out, strings.TrimPrefix(l, "    "))
 	}
 	return strings.Join(out, "\n") + "\n"
 }
@@ -283,12 +283,29 @@ func TestGithubSnippetShell(t *testing.T) {
 
 	dir := t.TempDir()
 	fixture := filepath.Join(dir, "fixture.json")
-	os.WriteFile(fixture, []byte(sb.String()), 0o600)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(os.WriteFile(fixture, []byte(sb.String()), 0o600))
 	bin := filepath.Join(dir, "bin")
-	os.Mkdir(bin, 0o700)
-	os.WriteFile(filepath.Join(bin, "curl"), []byte("#!/bin/sh\ncat \"$FIXTURE\"\n"), 0o700)
+	must(os.Mkdir(bin, 0o700))
+	fakeCurl := `#!/bin/sh
+case "$*" in
+*"Bearer placeholder"*) ;;
+*) echo "fake curl: missing bearer token: $*" >&2; exit 1;;
+esac
+case "$*" in
+*"https://athena.example.com/api/secrets?format=json"*) ;;
+*) echo "fake curl: unexpected URL: $*" >&2; exit 1;;
+esac
+cat "$FIXTURE"
+`
+	must(os.WriteFile(filepath.Join(bin, "curl"), []byte(fakeCurl), 0o700))
 	ghEnv := filepath.Join(dir, "github_env")
-	os.WriteFile(ghEnv, nil, 0o600)
+	must(os.WriteFile(ghEnv, nil, 0o600))
 
 	cmd := exec.Command("bash", "-c", githubRunBody(t, snippets("https://athena.example.com")["github"]))
 	cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "FIXTURE="+fixture,
@@ -372,10 +389,21 @@ func TestStatusLabels(t *testing.T) {
 }
 
 func TestTokensRequireSessionAndCSRF(t *testing.T) {
-	e, _ := secretsEnv(t)
+	e, c := secretsEnv(t)
 	anon := e.client(t)
 	if resp, _ := e.get(t, anon, "/tokens"); resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("anon GET /tokens: %d", resp.StatusCode)
+	}
+	e.get(t, c, "/tokens")
+	form := tokenForm("x")
+	req, _ := http.NewRequest(http.MethodPost, e.srv.URL+"/tokens", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Origin", e.srv.URL)
+	if resp, _ := e.do(t, c, req); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("POST without CSRF: %d", resp.StatusCode)
+	}
+	if all, _ := e.app.Tokens.List(ctx); len(all) != 0 {
+		t.Fatal("token created without CSRF")
 	}
 }
 
