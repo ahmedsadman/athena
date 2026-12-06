@@ -31,6 +31,7 @@ type server struct {
 	api          *api.Handler
 	loginLimiter *ratelimit.FailureLimiter
 	throttle     *ratelimit.GlobalThrottle
+	loginBusy    inFlight // limiter keys with a login attempt in progress
 	pages        *templates
 	cookieName   string
 	secureCookie bool
@@ -102,14 +103,15 @@ func (s *server) routes() (http.Handler, error) {
 	return s.securityHeaders(mux), nil
 }
 
-// handle registers an authenticated route: requireSession → noStore, plus
-// checkOrigin and requireCSRF for POST.
+// handle registers an authenticated route: requireSession → noStore. It fails
+// closed: only "GET " and "HEAD " patterns skip checkOrigin and requireCSRF;
+// every other pattern (any other method, or none) gets both.
 func (s *server) handle(mux *http.ServeMux, pattern string, h http.HandlerFunc) {
 	var handler http.Handler = h
-	if strings.HasPrefix(pattern, http.MethodPost+" ") {
-		handler = s.checkOrigin(s.requireSession(noStore(s.requireCSRF(handler))))
-	} else {
+	if strings.HasPrefix(pattern, http.MethodGet+" ") || strings.HasPrefix(pattern, http.MethodHead+" ") {
 		handler = s.requireSession(noStore(handler))
+	} else {
+		handler = s.checkOrigin(s.requireSession(noStore(s.requireCSRF(handler))))
 	}
 	mux.Handle(pattern, handler)
 }

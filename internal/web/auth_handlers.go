@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"sync"
 	"time"
 
 	"athena/internal/audit"
@@ -13,7 +14,35 @@ import (
 const (
 	msgInvalidCredentials = "Invalid credentials"
 	msgLocked             = "Too many failed attempts. Try again in 15 minutes."
+	msgBusy               = "Another login attempt is in progress."
 )
+
+// inFlight tracks keys with an operation in progress so that at most one runs
+// per key. The zero value is ready to use.
+type inFlight struct {
+	mu   sync.Mutex
+	keys map[string]struct{}
+}
+
+// acquire reserves key, reporting false if it is already taken.
+func (f *inFlight) acquire(key string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, busy := f.keys[key]; busy {
+		return false
+	}
+	if f.keys == nil {
+		f.keys = map[string]struct{}{}
+	}
+	f.keys[key] = struct{}{}
+	return true
+}
+
+func (f *inFlight) release(key string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.keys, key)
+}
 
 // loginData is the login page's view data.
 type loginData struct {
@@ -30,6 +59,9 @@ func (s *server) currentSession(r *http.Request) (auth.Session, bool) {
 	}
 	sess, err := s.app.Sessions.Get(r.Context(), c.Value)
 	if err != nil {
+		if !errors.Is(err, auth.ErrNoSession) {
+			log.Printf("web: load session: %v", err)
+		}
 		return auth.Session{}, false
 	}
 	return sess, true
@@ -75,6 +107,13 @@ func (s *server) loginSubmit(w http.ResponseWriter, r *http.Request) {
 		s.renderLogin(w, r, http.StatusTooManyRequests, msgLocked)
 		return
 	}
+	// One attempt in flight per key: otherwise a burst of parallel guesses
+	// would all pass the Locked check before any failure is recorded.
+	if !s.loginBusy.acquire(key) {
+		s.renderLogin(w, r, http.StatusTooManyRequests, msgBusy)
+		return
+	}
+	defer s.loginBusy.release(key)
 	if d := s.throttle.Delay(); d > 0 {
 		t := time.NewTimer(d)
 		select {
@@ -83,6 +122,11 @@ func (s *server) loginSubmit(w http.ResponseWriter, r *http.Request) {
 			t.Stop()
 			return
 		}
+	}
+	// Re-check right before verifying: the key may have locked meanwhile.
+	if s.loginLimiter.Locked(key) {
+		s.renderLogin(w, r, http.StatusTooManyRequests, msgLocked)
+		return
 	}
 
 	res, err := s.app.Admin.Authenticate(ctx, r.PostFormValue("password"), r.PostFormValue("code"))

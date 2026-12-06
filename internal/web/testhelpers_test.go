@@ -179,11 +179,12 @@ func (e *testEnv) post(t *testing.T, c *http.Client, path string, form url.Value
 		token = e.csrf[c]
 		e.mu.Unlock()
 	}
-	if form == nil {
-		form = url.Values{}
+	values := url.Values{}
+	for k, v := range form {
+		values[k] = append([]string(nil), v...)
 	}
-	form.Set("csrf_token", token)
-	req, err := http.NewRequest(http.MethodPost, e.srv.URL+path, strings.NewReader(form.Encode()))
+	values.Set("csrf_token", token)
+	req, err := http.NewRequest(http.MethodPost, e.srv.URL+path, strings.NewReader(values.Encode()))
 	if err != nil {
 		t.Fatal(err)
 	}
