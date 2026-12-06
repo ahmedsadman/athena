@@ -112,11 +112,25 @@ func (s *server) routes() (http.Handler, error) {
 // closed: only "GET " and "HEAD " patterns skip checkOrigin and requireCSRF;
 // every other pattern (any other method, or none) gets both.
 func (s *server) handle(mux *http.ServeMux, pattern string, h http.HandlerFunc) {
+	s.handleLimit(mux, pattern, 0, h)
+}
+
+// handleLimit is handle with a body cap (bytes, 0 = none beyond the global
+// one) applied outermost, so it also bounds the body parse that requireCSRF
+// does when the token is sent as a form field rather than a header.
+func (s *server) handleLimit(mux *http.ServeMux, pattern string, limit int64, h http.HandlerFunc) {
 	var handler http.Handler = h
 	if strings.HasPrefix(pattern, http.MethodGet+" ") || strings.HasPrefix(pattern, http.MethodHead+" ") {
 		handler = s.requireSession(noStore(handler))
 	} else {
 		handler = s.checkOrigin(s.requireSession(noStore(s.requireCSRF(handler))))
+	}
+	if limit > 0 {
+		inner := handler
+		handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			r.Body = http.MaxBytesReader(w, r.Body, limit)
+			inner.ServeHTTP(w, r)
+		})
 	}
 	mux.Handle(pattern, handler)
 }

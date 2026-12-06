@@ -76,24 +76,24 @@ func (s *server) importForm(w http.ResponseWriter, r *http.Request) {
 // uploadedText returns the import text and its source label. A non-empty file
 // wins over the textarea. status is non-zero when the request must be refused.
 func uploadedText(r *http.Request) (data []byte, source string, status int, msg string) {
-	if err := r.ParseMultipartForm(maxImportBody); err != nil && !errors.Is(err, http.ErrNotMultipart) {
+	if err := r.ParseMultipartForm(1 << 20); err != nil && !errors.Is(err, http.ErrNotMultipart) {
 		var mbe *http.MaxBytesError
 		if errors.As(err, &mbe) {
-			return nil, "", http.StatusRequestEntityTooLarge, "The file is too large (max 1 MiB)."
+			return nil, "", http.StatusUnprocessableEntity, "The file is too large (max 1 MiB)."
 		}
 		return nil, "", http.StatusUnprocessableEntity, "Could not read the upload."
 	}
 	if f, hdr, err := r.FormFile("file"); err == nil {
 		defer f.Close()
 		if hdr.Size > maxImportBytes {
-			return nil, "", http.StatusRequestEntityTooLarge, "The file is too large (max 1 MiB)."
+			return nil, "", http.StatusUnprocessableEntity, "The file is too large (max 1 MiB)."
 		}
 		buf, err := io.ReadAll(io.LimitReader(f, maxImportBytes+1))
 		if err != nil {
 			return nil, "", http.StatusUnprocessableEntity, "Could not read the file."
 		}
 		if len(buf) > maxImportBytes {
-			return nil, "", http.StatusRequestEntityTooLarge, "The file is too large (max 1 MiB)."
+			return nil, "", http.StatusUnprocessableEntity, "The file is too large (max 1 MiB)."
 		}
 		if len(buf) > 0 {
 			name := path.Base(strings.ReplaceAll(hdr.Filename, `\`, "/"))
@@ -108,7 +108,7 @@ func uploadedText(r *http.Request) (data []byte, source string, status int, msg 
 	}
 	text := r.PostFormValue("text")
 	if len(text) > maxImportBytes {
-		return nil, "", http.StatusRequestEntityTooLarge, "The text is too large (max 1 MiB)."
+		return nil, "", http.StatusUnprocessableEntity, "The text is too large (max 1 MiB)."
 	}
 	return []byte(text), "pasted text", 0, ""
 }
@@ -118,7 +118,6 @@ func (s *server) importUpload(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxImportBody)
 	pg := importPage{Project: p, Env: env, Base: envPath(p.Name, env.Name)}
 	data, source, status, msg := uploadedText(r)
 	if status != 0 {
@@ -172,6 +171,13 @@ func (s *server) loadImport(w http.ResponseWriter, r *http.Request, env vault.En
 	id := r.PathValue("id")
 	pi, ok := s.imports.Get(sessionFrom(r).IDHash, id)
 	if !ok || pi.EnvID != env.ID {
+		if isHTMX(r) {
+			// 404 stays the status; app.js swaps it because HX-Retarget is set.
+			w.Header().Set("HX-Retarget", "#main")
+			w.Header().Set("HX-Reswap", "innerHTML")
+			s.renderFragment(w, r, http.StatusNotFound, "import_gone", envPath(r.PathValue("project"), r.PathValue("env")))
+			return pendingImport{}, "", false
+		}
 		http.Error(w, importGone, http.StatusNotFound)
 		return pendingImport{}, "", false
 	}
@@ -366,7 +372,7 @@ func (s *server) lookupEnv(r *http.Request, project, env string) (vault.Environm
 func (s *server) registerImportRoutes(mux *http.ServeMux) {
 	const P = "/projects/{project}/envs/{env}"
 	s.handle(mux, "GET "+P+"/import", s.importForm)
-	s.handle(mux, "POST "+P+"/import", s.importUpload)
+	s.handleLimit(mux, "POST "+P+"/import", maxImportBody, s.importUpload)
 	s.handle(mux, "POST "+P+"/import/{id}/compare/{key}", s.importCompare)
 	s.handle(mux, "POST "+P+"/import/{id}/confirm", s.importConfirm)
 	s.handle(mux, "POST "+P+"/export", s.exportEnv)
