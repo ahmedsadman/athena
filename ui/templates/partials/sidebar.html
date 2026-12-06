@@ -1,0 +1,10 @@
+{{define "sidebar"}}
+<aside class="side">
+  <div class="side-h">Projects</div>
+  {{- $cur := .CurProject}}
+  {{- range .Projects}}
+  <a href="/projects/{{.Name}}"{{if eq .Name $cur}} aria-current="page"{{end}}>{{.Name}}</a>
+  {{- end}}
+  <a class="side-new" href="/dialogs/new-project" hx-get="/dialogs/new-project" hx-target="#dialog">+ New project</a>
+</aside>
+{{end}}

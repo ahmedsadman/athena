@@ -98,6 +98,7 @@ func (s *server) routes() (http.Handler, error) {
 
 	// Authenticated routes.
 	s.handle(mux, "GET /{$}", s.home)
+	s.registerProjectRoutes(mux)
 	s.handle(mux, "POST /logout", s.logout)
 
 	return s.securityHeaders(mux), nil
@@ -114,11 +115,6 @@ func (s *server) handle(mux *http.ServeMux, pattern string, h http.HandlerFunc) 
 		handler = s.checkOrigin(s.requireSession(noStore(s.requireCSRF(handler))))
 	}
 	mux.Handle(pattern, handler)
-}
-
-// home is a temporary authenticated landing page (replaced in Task 14).
-func (s *server) home(w http.ResponseWriter, r *http.Request) {
-	s.render(w, r, http.StatusOK, "home", nil)
 }
 
 // clientIP resolves the request's client address honouring trusted proxies.

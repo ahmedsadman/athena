@@ -1,0 +1,30 @@
+{{define "title"}}{{.Data.Project.Name}} · Athena{{end}}
+
+{{define "content"}}
+{{- with .Data}}
+<div class="page-head">
+  <div>
+    <div class="crumb">{{.Project.Name}}{{if .Env}} / {{.Env.Name}}{{end}}</div>
+    <h1 class="title">{{if .Env}}{{.Env.Name}}{{else}}{{.Project.Name}}{{end}}</h1>
+  </div>
+  <div class="actions">
+    {{- if .Env}}
+    <a class="btn btn-sm" href="/projects/{{.Project.Name}}/envs/{{.Env.Name}}/rename" hx-get="/projects/{{.Project.Name}}/envs/{{.Env.Name}}/rename" hx-target="#dialog">Rename environment</a>
+    <a class="btn btn-sm btn-danger-outline" href="/projects/{{.Project.Name}}/envs/{{.Env.Name}}/delete" hx-get="/projects/{{.Project.Name}}/envs/{{.Env.Name}}/delete" hx-target="#dialog">Delete environment</a>
+    {{- end}}
+    <a class="btn btn-sm" href="/projects/{{.Project.Name}}/rename" hx-get="/projects/{{.Project.Name}}/rename" hx-target="#dialog">Rename project</a>
+    <a class="btn btn-sm btn-danger-outline" href="/projects/{{.Project.Name}}/delete" hx-get="/projects/{{.Project.Name}}/delete" hx-target="#dialog">Delete project</a>
+  </div>
+</div>
+{{- end}}
+{{template "env_tabs" .}}
+{{- if .Data.Env}}
+{{template "secrets_table" .}}
+{{- else}}
+<div class="empty">
+  <h2 class="title">No environments</h2>
+  <p class="muted">Add an environment such as dev, staging or prod.</p>
+  <a class="btn btn-primary" href="/projects/{{.Data.Project.Name}}/envs/new" hx-get="/projects/{{.Data.Project.Name}}/envs/new" hx-target="#dialog">+ Add environment</a>
+</div>
+{{- end}}
+{{end}}

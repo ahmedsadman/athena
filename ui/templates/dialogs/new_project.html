@@ -1,0 +1,21 @@
+{{define "dialog_new_project"}}
+<div class="scrim"><div class="dialog dialog-narrow">
+  <form method="post" action="/projects" hx-post="/projects" hx-target="#dialog">
+    <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+    <h2 class="title">New project</h2>
+    {{- with .Data}}
+    <label class="lbl" for="np-name">Name</label>
+    <input class="f{{if .Error}} invalid{{end}}" id="np-name" name="name" value="{{.Name}}" autocomplete="off" autofocus required>
+    <div class="hint">lowercase, digits, dashes</div>
+    <label class="lbl" for="np-envs">Start with environments</label>
+    <input class="f" id="np-envs" name="environments" value="{{.Envs}}" autocomplete="off">
+    <div class="hint">You can add or rename later.</div>
+    {{- if .Error}}<div class="err" role="alert">{{.Error}}</div>{{end}}
+    {{- end}}
+    <div class="form-actions">
+      <button type="button" class="btn" data-close-dialog>Cancel</button>
+      <button type="submit" class="btn btn-primary">Create</button>
+    </div>
+  </form>
+</div></div>
+{{end}}

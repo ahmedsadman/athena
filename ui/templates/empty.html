@@ -1,0 +1,9 @@
+{{define "title"}}Athena{{end}}
+
+{{define "content"}}
+<div class="empty">
+  <h1 class="title">No projects yet</h1>
+  <p class="muted">A project groups environments like dev, staging and prod.</p>
+  <a class="btn btn-primary" href="/dialogs/new-project" hx-get="/dialogs/new-project" hx-target="#dialog">+ Create your first project</a>
+</div>
+{{end}}

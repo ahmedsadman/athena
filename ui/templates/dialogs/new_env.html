@@ -1,0 +1,18 @@
+{{define "dialog_new_env"}}
+<div class="scrim"><div class="dialog dialog-narrow">
+  {{- with .Data}}
+  <form method="post" action="{{.Action}}" hx-post="{{.Action}}" hx-target="#dialog">
+    <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+    <h2 class="title">New environment</h2>
+    <label class="lbl" for="ne-name">Name</label>
+    <input class="f{{if .Error}} invalid{{end}}" id="ne-name" name="name" value="{{.Name}}" autocomplete="off" autofocus required>
+    <div class="hint">lowercase, digits, dashes</div>
+    {{- if .Error}}<div class="err" role="alert">{{.Error}}</div>{{end}}
+    <div class="form-actions">
+      <button type="button" class="btn" data-close-dialog>Cancel</button>
+      <button type="submit" class="btn btn-primary">Create</button>
+    </div>
+  </form>
+  {{- end}}
+</div></div>
+{{end}}

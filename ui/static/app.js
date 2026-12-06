@@ -77,6 +77,15 @@
     }
   });
 
+  // htmx ignores 4xx responses by default; dialogs re-render with 422 and an
+  // inline message, so swap those in.
+  document.addEventListener("htmx:beforeSwap", function (ev) {
+    if (ev.detail.xhr && ev.detail.xhr.status === 422) {
+      ev.detail.shouldSwap = true;
+      ev.detail.isError = false;
+    }
+  });
+
   document.addEventListener("keydown", function (ev) {
     if (ev.key === "Escape") closeDialog();
   });
