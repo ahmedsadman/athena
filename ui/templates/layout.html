@@ -4,11 +4,6 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-{{/* The Referrer-Policy header is no-referrer; under it browsers send
-     "Origin: null" on plain form POSTs, which checkOrigin rejects. same-origin
-     keeps the real Origin on same-origin submissions and still sends nothing
-     cross-origin. */ -}}
-<meta name="referrer" content="same-origin">
 <meta name="csrf-token" content="{{.CSRF}}">
 <meta name="htmx-config" content='{"allowEval":false,"includeIndicatorStyles":false,"allowScriptTags":false,"selfRequestsOnly":true}'>
 <title>{{block "title" .}}Athena{{end}}</title>
