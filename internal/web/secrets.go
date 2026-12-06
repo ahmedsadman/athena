@@ -92,8 +92,8 @@ func (s *server) renderTable(w http.ResponseWriter, r *http.Request, status int,
 	s.renderFragment(w, r, status, "secrets_table", pp)
 }
 
-// secretCtx resolves the environment and the secret's metadata (404 if the
-// secret does not exist).
+// secretCtx resolves {project}, {env} and the {key} path value. It does not
+// check that the secret exists; the handlers do.
 func (s *server) secretCtx(w http.ResponseWriter, r *http.Request) (vault.Project, vault.Environment, string, bool) {
 	p, env, ok := s.loadEnv(w, r)
 	if !ok {
@@ -102,7 +102,7 @@ func (s *server) secretCtx(w http.ResponseWriter, r *http.Request) (vault.Projec
 	return p, env, r.PathValue("key"), true
 }
 
-// value fetches the secret's value, writing 404/500 on failure.
+// secretValue fetches the secret's value, writing 404/500 on failure.
 func (s *server) secretValue(w http.ResponseWriter, r *http.Request, env vault.Environment, key string) (string, bool) {
 	v, err := s.app.Vault.GetSecret(r.Context(), env.ID, key)
 	switch {
@@ -135,6 +135,19 @@ func (s *server) auditSecret(r *http.Request, event string, p vault.Project, env
 	s.audit(r, audit.Entry{Event: event, Project: p.Name, Environment: env.Name, Detail: key, Meta: meta})
 }
 
+// auditReveal records a secret.revealed event. It fails closed: when the
+// audit write fails it answers 500 and returns false, so the value is never
+// sent unaudited.
+func (s *server) auditReveal(w http.ResponseWriter, r *http.Request, p vault.Project, env vault.Environment, key, via string) bool {
+	err := s.auditStrict(r, audit.Entry{Event: audit.SecretRevealed, Project: p.Name, Environment: env.Name,
+		Detail: key, Meta: map[string]any{"via": via}})
+	if err != nil {
+		serverError(w, "audit reveal", err)
+		return false
+	}
+	return true
+}
+
 func (s *server) secretNew(w http.ResponseWriter, r *http.Request) {
 	p, env, ok := s.loadEnv(w, r)
 	if !ok {
@@ -162,6 +175,8 @@ func (s *server) secretCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	key, value := r.PostFormValue("key"), r.PostFormValue("value")
 	fail := func(msg string) {
+		// Echoing value is fine: it is the caller's own just-submitted input in
+		// the no-store response to a CSRF-protected POST, not a stored-value read.
 		// The error row replaces the new-secret row, not the whole table.
 		w.Header().Set("HX-Retarget", "#secret-new")
 		w.Header().Set("HX-Reswap", "outerHTML")
@@ -173,21 +188,31 @@ func (s *server) secretCreate(w http.ResponseWriter, r *http.Request) {
 		fail(msg)
 		return
 	}
-	// PutSecret upserts, so refuse an existing key explicitly.
-	if _, err := s.app.Vault.GetSecret(r.Context(), env.ID, key); err == nil {
-		fail(secretConflict(key))
-		return
-	} else if !errors.Is(err, vault.ErrNotFound) {
-		serverError(w, "get secret", err)
+	// PutSecret upserts, so refuse an existing key explicitly (metadata only,
+	// no decryption).
+	keys, err := s.app.Vault.ListSecrets(r.Context(), env.ID)
+	if err != nil {
+		serverError(w, "list secrets", err)
 		return
 	}
-	if _, err := s.app.Vault.PutSecret(r.Context(), env.ID, key, value); err != nil {
+	for _, m := range keys {
+		if m.Key == key {
+			fail(secretConflict(key))
+			return
+		}
+	}
+	created, err := s.app.Vault.PutSecret(r.Context(), env.ID, key, value)
+	if err != nil {
 		msg, ok := secretError(err, key)
 		if !ok {
 			serverError(w, "create secret", err)
 			return
 		}
 		fail(msg)
+		return
+	}
+	if !created {
+		fail(secretConflict(key))
 		return
 	}
 	s.auditSecret(r, audit.SecretCreated, p, env, key, nil)
@@ -220,7 +245,9 @@ func (s *server) secretReveal(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	s.auditSecret(r, audit.SecretRevealed, p, env, key, map[string]any{"via": "reveal"})
+	if !s.auditReveal(w, r, p, env, key, "reveal") {
+		return
+	}
 	s.renderFragment(w, r, http.StatusOK, "secret_row_frag",
 		secretRow{Base: envPath(p.Name, env.Name), Key: key, Value: v, Updated: m.UpdatedAt, Revealed: true})
 }
@@ -234,7 +261,9 @@ func (s *server) secretCopy(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	s.auditSecret(r, audit.SecretRevealed, p, env, key, map[string]any{"via": "copy"})
+	if !s.auditReveal(w, r, p, env, key, "copy") {
+		return
+	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	_, _ = w.Write([]byte(v))
 }
@@ -248,7 +277,9 @@ func (s *server) secretEdit(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	s.auditSecret(r, audit.SecretRevealed, p, env, key, map[string]any{"via": "edit"})
+	if !s.auditReveal(w, r, p, env, key, "edit") {
+		return
+	}
 	s.renderFragment(w, r, http.StatusOK, "secret_edit_row_frag",
 		secretRow{Base: envPath(p.Name, env.Name), Key: key, Name: key, Value: v})
 }
@@ -265,8 +296,20 @@ func (s *server) secretUpdate(w http.ResponseWriter, r *http.Request) {
 	newKey, value := r.PostFormValue("key"), r.PostFormValue("value")
 	base := envPath(p.Name, env.Name)
 	fail := func(msg string) {
+		// Echoes the caller's own just-submitted value (no-store response to a
+		// CSRF-protected POST), not a stored-value read.
 		s.renderFragment(w, r, http.StatusUnprocessableEntity, "secret_edit_row_frag",
 			secretRow{Base: base, Key: key, Name: newKey, Value: value, Error: msg})
+	}
+	renamed := newKey != key
+	changed := validate.NormalizeNewlines(value) != old
+	if !renamed && !changed {
+		m, ok := s.meta(w, r, env, key)
+		if !ok {
+			return
+		}
+		s.renderFragment(w, r, http.StatusOK, "secret_row_frag", secretRow{Base: base, Key: m.Key, Updated: m.UpdatedAt})
+		return
 	}
 	if err := s.app.Vault.UpdateSecret(r.Context(), env.ID, key, newKey, value); err != nil {
 		if errors.Is(err, vault.ErrNotFound) {
@@ -281,8 +324,6 @@ func (s *server) secretUpdate(w http.ResponseWriter, r *http.Request) {
 		fail(msg)
 		return
 	}
-	renamed := newKey != key
-	changed := validate.NormalizeNewlines(value) != old
 	if renamed {
 		s.auditSecret(r, audit.SecretRenamed, p, env, newKey, map[string]any{"old": key, "new": newKey})
 	}

@@ -137,6 +137,9 @@ func TestEditValueAndBothAudits(t *testing.T) {
 		t.Fatalf("value %q", v)
 	}
 	e.post(t, c, secP+"/secrets/K", url.Values{"key": {"K2"}, "value": {"three"}})
+	if r := e.lastAudit(t); r.Detail != "K2" {
+		t.Fatalf("detail %q", r.Detail)
+	}
 	ev := e.auditEvents(t)
 	if ev[0] != "secret.renamed" && ev[1] != "secret.renamed" || ev[0] != "secret.updated" && ev[1] != "secret.updated" {
 		t.Fatalf("events %v", ev[:3])
@@ -272,5 +275,67 @@ func TestSecretRoutes404(t *testing.T) {
 	}
 	if resp, _ := e.get(t, c, secP+"/secrets/NOPE/row"); resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("row: %d", resp.StatusCode)
+	}
+}
+
+func TestRevealFailsClosedWhenAuditFails(t *testing.T) {
+	for _, via := range []string{"reveal", "copy", "edit"} {
+		e, c := secretsEnv(t)
+		addSecret(t, e, c, "API_KEY", "s3cr3t-VALUE-xyz")
+		if _, err := e.app.Store.DB.ExecContext(ctx, `DROP TABLE audit_log`); err != nil {
+			t.Fatal(err)
+		}
+		resp, body := e.post(t, c, secP+"/secrets/API_KEY/"+via, nil)
+		if resp.StatusCode != http.StatusInternalServerError || strings.Contains(body, "s3cr3t-VALUE-xyz") {
+			t.Fatalf("%s: %d %q", via, resp.StatusCode, body)
+		}
+	}
+}
+
+func TestNoOpSaveSkipsUpdateAndAudit(t *testing.T) {
+	e, c := secretsEnv(t)
+	addSecret(t, e, c, "K", "a\nb")
+	before := len(e.auditEvents(t))
+	resp, body := e.post(t, c, secP+"/secrets/K", url.Values{"key": {"K"}, "value": {"a\r\nb"}})
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, "••••") || strings.Contains(body, "a\nb") {
+		t.Fatalf("%d %q", resp.StatusCode, body)
+	}
+	if after := len(e.auditEvents(t)); after != before {
+		t.Fatalf("audit grew %d -> %d", before, after)
+	}
+}
+
+func TestFragmentsLackValues(t *testing.T) {
+	e, c := secretsEnv(t)
+	const v = "s3cr3t-VALUE-xyz"
+	addSecret(t, e, c, "A", v)
+	addSecret(t, e, c, "B", v)
+	_, body := e.post(t, c, secP+"/secrets/A", url.Values{"key": {"A2"}, "value": {v}})
+	check := func(what, body string) {
+		t.Helper()
+		if strings.Contains(body, v) {
+			t.Fatalf("%s contains the value", what)
+		}
+	}
+	check("update", body)
+	for _, p := range []string{"/secrets", "/secrets?table=1", "/secrets/new?table=1"} {
+		_, body = e.get(t, c, secP+p)
+		check(p, body)
+	}
+	_, body = e.post(t, c, secP+"/secrets/B/delete", nil)
+	check("delete", body)
+	_, body = e.get(t, c, secP)
+	if strings.Count(body, `secrets/new?table=1`) != 1 {
+		t.Fatal("add button should open a single new row via table=1")
+	}
+}
+
+func TestRevealRoutesRejectGET(t *testing.T) {
+	e, c := secretsEnv(t)
+	addSecret(t, e, c, "A", "1")
+	for _, p := range []string{"reveal", "copy", "edit"} {
+		if resp, _ := e.get(t, c, secP+"/secrets/A/"+p); resp.StatusCode != http.StatusMethodNotAllowed {
+			t.Fatalf("GET %s: %d", p, resp.StatusCode)
+		}
 	}
 }
