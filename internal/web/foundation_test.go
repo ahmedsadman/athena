@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -543,5 +544,90 @@ func TestTemplatesRequireContent(t *testing.T) {
 	}
 	if _, err := parseTemplates(fsys); err == nil {
 		t.Fatal("page without content block accepted")
+	}
+}
+
+func TestConcurrentLoginAttemptsCannotBypassLockout(t *testing.T) {
+	e := newTestEnv(t)
+	const n = 20
+	statuses := make(chan int, n)
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			c := e.client(t)
+			<-start
+			resp, _ := e.loginWith(t, c, "wrong password entirely", "")
+			statuses <- resp.StatusCode
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(statuses)
+	for s := range statuses {
+		if s != http.StatusUnauthorized && s != http.StatusTooManyRequests {
+			t.Errorf("concurrent attempt: status %d", s)
+		}
+	}
+	failed := 0
+	for _, ev := range e.auditEvents(t) {
+		if ev == audit.LoginFailed {
+			failed++
+		}
+	}
+	if failed > 5 {
+		t.Errorf("%d login.failed audits from one IP, want at most 5", failed)
+	}
+	// Top up to the lockout threshold sequentially, then the right password is refused.
+	for i := failed; i < 5; i++ {
+		e.loginWith(t, e.client(t), "wrong password entirely", "")
+	}
+	if resp, body := e.loginWith(t, e.client(t), e.password, ""); resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("correct password after burst: status %d body %q", resp.StatusCode, body)
+	}
+}
+
+func TestHandleFailsClosedForNonReadPatterns(t *testing.T) {
+	e := newTestEnv(t)
+	s := &server{app: e.app, cookieName: "athena_session", origin: e.srv.URL}
+	mux := http.NewServeMux()
+	ok := func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusTeapot) }
+	s.handle(mux, "GET /read", ok)
+	s.handle(mux, "PUT /put", ok)
+	s.handle(mux, "DELETE /del", ok)
+	s.handle(mux, "/any", ok)
+
+	cookie, sess, err := e.app.Sessions.Create(ctx, "127.0.0.1", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	serve := func(method, path string, origin, token bool) int {
+		req := httptest.NewRequest(method, e.srv.URL+path, nil)
+		req.AddCookie(&http.Cookie{Name: "athena_session", Value: cookie})
+		if origin {
+			req.Header.Set("Origin", e.srv.URL)
+		}
+		if token {
+			req.Header.Set("X-CSRF-Token", sess.CSRFToken)
+		}
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	if got := serve("GET", "/read", false, false); got != http.StatusTeapot {
+		t.Errorf("GET /read: %d, want handler", got)
+	}
+	for _, c := range []struct{ method, path string }{{"PUT", "/put"}, {"DELETE", "/del"}, {"POST", "/any"}, {"PATCH", "/any"}} {
+		if got := serve(c.method, c.path, false, true); got != http.StatusForbidden {
+			t.Errorf("%s %s without Origin: %d, want 403", c.method, c.path, got)
+		}
+		if got := serve(c.method, c.path, true, false); got != http.StatusForbidden {
+			t.Errorf("%s %s without CSRF token: %d, want 403", c.method, c.path, got)
+		}
+		if got := serve(c.method, c.path, true, true); got != http.StatusTeapot {
+			t.Errorf("%s %s with Origin and token: %d, want handler", c.method, c.path, got)
+		}
 	}
 }
