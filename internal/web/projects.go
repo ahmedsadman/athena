@@ -20,6 +20,8 @@ type projectPage struct {
 	Envs    []vault.Environment
 	Env     *vault.Environment
 	Keys    []vault.SecretMeta // key names only; values are never rendered
+	Tokens  int                // active tokens that can read Env
+	Adding  bool               // secrets table fragment opens with a new-secret row
 }
 
 type newProjectDialog struct {
@@ -183,12 +185,13 @@ func (s *server) envPage(w http.ResponseWriter, r *http.Request) {
 		serverError(w, "list environments", err)
 		return
 	}
-	keys, err := s.app.Vault.ListSecrets(r.Context(), env.ID)
+	pp, err := s.tablePage(r, p, env)
 	if err != nil {
-		serverError(w, "list secrets", err)
+		serverError(w, "load secrets", err)
 		return
 	}
-	s.render(w, r, http.StatusOK, "project", projectPage{Project: p, Envs: envs, Env: &env, Keys: keys})
+	pp.Envs = envs
+	s.render(w, r, http.StatusOK, "project", pp)
 }
 
 // ---- dialogs ----

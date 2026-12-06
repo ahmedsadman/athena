@@ -99,6 +99,7 @@ func (s *server) routes() (http.Handler, error) {
 	// Authenticated routes.
 	s.handle(mux, "GET /{$}", s.home)
 	s.registerProjectRoutes(mux)
+	s.registerSecretRoutes(mux)
 	s.handle(mux, "POST /logout", s.logout)
 
 	return s.securityHeaders(mux), nil

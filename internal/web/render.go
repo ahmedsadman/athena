@@ -45,6 +45,10 @@ type view struct {
 
 var funcs = template.FuncMap{
 	"hasPrefix": strings.HasPrefix,
+	"rowFor":    rowFor,
+	"envBase":   func(pp projectPage) string { return envPath(pp.Project.Name, pp.Env.Name) },
+	"newRow":    func(base string) secretRow { return secretRow{Base: base, New: true} },
+	"ago":       ago,
 	"plural": func(n int, noun string) string {
 		if n == 1 {
 			return "1 " + noun

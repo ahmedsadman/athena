@@ -395,3 +395,16 @@ select.f { width: auto; min-width: 140px; }
   .grid-2 { grid-template-columns: 1fr; }
   .topnav { gap: 10px; }
 }
+
+/* ---------- Secrets table ---------- */
+
+.table-bar { display: flex; justify-content: flex-end; margin-bottom: 8px; }
+.table input.f, .table textarea.f {
+  width: 100%; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px;
+  font-size: 12.5px; background: #fff; color: inherit;
+}
+.table textarea.f { font-family: var(--mono); resize: vertical; }
+.table input.f.invalid { border-color: var(--danger); }
+.table .err { color: var(--danger); font-size: 11px; margin-top: 3px; }
+.table .col-actions .btn { margin-left: 4px; }
+.mono { font-family: var(--mono); }
