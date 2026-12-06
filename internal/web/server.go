@@ -134,6 +134,14 @@ func (s *server) ipString(r *http.Request) string {
 // audit logs e, defaulting the actor to admin and filling IP and user agent.
 // Failures are logged to stderr and never fail the request.
 func (s *server) audit(r *http.Request, e audit.Entry) {
+	if err := s.auditStrict(r, e); err != nil {
+		log.Printf("web: audit %s failed: %v", e.Event, err)
+	}
+}
+
+// auditStrict records e and returns the write error. Use it where the action
+// must not proceed unaudited (reveal, copy, edit).
+func (s *server) auditStrict(r *http.Request, e audit.Entry) error {
 	if e.ActorType == "" {
 		e.ActorType = audit.ActorAdmin
 	}
@@ -143,7 +151,5 @@ func (s *server) audit(r *http.Request, e audit.Entry) {
 	if e.UserAgent == "" {
 		e.UserAgent = r.UserAgent()
 	}
-	if err := s.app.Audit.Log(r.Context(), nil, e); err != nil {
-		log.Printf("web: audit %s failed: %v", e.Event, err)
-	}
+	return s.app.Audit.Log(r.Context(), nil, e)
 }
