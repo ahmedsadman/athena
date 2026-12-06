@@ -77,8 +77,10 @@
     }
   });
 
-  // htmx ignores 4xx responses by default; dialogs re-render with 422 and an
-  // inline message, so swap those in.
+  // htmx ignores 4xx responses by default. The server answers form and dialog
+  // validation failures with 422 plus a re-rendered form carrying an inline
+  // error, so swapping 422 in is intentional and applies app-wide. Other
+  // error statuses still do not swap.
   document.addEventListener("htmx:beforeSwap", function (ev) {
     if (ev.detail.xhr && ev.detail.xhr.status === 422) {
       ev.detail.shouldSwap = true;
