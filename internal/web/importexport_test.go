@@ -169,7 +169,8 @@ func TestImportTooLarge(t *testing.T) {
 		t.Fatalf("big: %d", resp.StatusCode)
 	}
 	resp, _ = e.post(t, c, secP+"/import", url.Values{"text": {"A=" + strings.Repeat("x", 1100*1024)}})
-	if resp.StatusCode != http.StatusRequestEntityTooLarge && resp.StatusCode != http.StatusUnprocessableEntity {
+	// Token as a form field: the route body cap trips inside requireCSRF.
+	if resp.StatusCode != http.StatusRequestEntityTooLarge && resp.StatusCode != http.StatusUnprocessableEntity && resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("big text: %d", resp.StatusCode)
 	}
 }
@@ -264,5 +265,49 @@ func TestCopyIntoEmptyOnly(t *testing.T) {
 	prod, _ := e.app.Vault.EnvironmentByName(ctx, p.ID, "prod")
 	if got, _ := e.app.Vault.GetAll(ctx, prod.ID); got["A"] != "1" {
 		t.Fatalf("got %v", got)
+	}
+}
+
+func TestImportBodyLimitFormCSRF(t *testing.T) {
+	e, c := secretsEnv(t)
+	e.get(t, c, secP)
+	e.mu.Lock()
+	token := e.csrf[c]
+	e.mu.Unlock()
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	mw.WriteField("csrf_token", token)
+	fw, _ := mw.CreateFormFile("file", "big.env")
+	fw.Write([]byte("A=" + strings.Repeat("x", 1500*1024)))
+	mw.Close()
+	req, _ := http.NewRequest(http.MethodPost, e.srv.URL+secP+"/import", &buf)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req.Header.Set("Origin", e.srv.URL)
+	resp, _ := e.do(t, c, req)
+	if resp.StatusCode != http.StatusRequestEntityTooLarge && resp.StatusCode != http.StatusUnprocessableEntity && resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("status %d", resp.StatusCode)
+	}
+	if all, _ := e.app.Vault.GetAll(ctx, devEnvID(t, e)); len(all) != 0 {
+		t.Fatal("imported")
+	}
+}
+
+func TestImportHTMXErrorsVisible(t *testing.T) {
+	e, c := secretsEnv(t)
+	resp, body := multipartUpload(t, e, c, secP+"/import", "big.env", "A="+strings.Repeat("x", 1100*1024))
+	if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "too large") {
+		t.Fatalf("big htmx: %d", resp.StatusCode)
+	}
+	req, _ := http.NewRequest(http.MethodPost, e.srv.URL+secP+"/import/nope/confirm", strings.NewReader(""))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Origin", e.srv.URL)
+	req.Header.Set("HX-Request", "true")
+	e.mu.Lock()
+	req.Header.Set("X-CSRF-Token", e.csrf[c])
+	e.mu.Unlock()
+	resp, body = e.do(t, c, req)
+	if resp.StatusCode != http.StatusNotFound || resp.Header.Get("HX-Retarget") != "#main" ||
+		!strings.Contains(body, "Import expired, upload again") {
+		t.Fatalf("gone htmx: %d %q %v", resp.StatusCode, body, resp.Header)
 	}
 }
