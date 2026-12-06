@@ -9,6 +9,13 @@
   </div>
   <div class="actions">
     {{- if .Env}}
+    <a class="btn btn-sm" href="/projects/{{.Project.Name}}/envs/{{.Env.Name}}/import">Import</a>
+    {{- if .Keys}}
+    <form method="post" action="/projects/{{.Project.Name}}/envs/{{.Env.Name}}/export" class="inline">
+      <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+      <button type="submit" class="btn btn-sm">Export</button>
+    </form>
+    {{- end}}
     <a class="btn btn-sm" href="/projects/{{.Project.Name}}/envs/{{.Env.Name}}/rename" hx-get="/projects/{{.Project.Name}}/envs/{{.Env.Name}}/rename" hx-target="#dialog">Rename environment</a>
     <a class="btn btn-sm btn-danger-outline" href="/projects/{{.Project.Name}}/envs/{{.Env.Name}}/delete" hx-get="/projects/{{.Project.Name}}/envs/{{.Env.Name}}/delete" hx-target="#dialog">Delete environment</a>
     {{- end}}

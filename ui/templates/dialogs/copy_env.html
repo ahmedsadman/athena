@@ -1,0 +1,23 @@
+{{define "dialog_copy_env"}}
+<div class="scrim"><div class="dialog dialog-narrow">
+  {{- with .Data}}
+  <form method="post" action="{{.Action}}" hx-post="{{.Action}}" hx-target="#dialog">
+    <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+    <h2 class="title">Copy from another environment</h2>
+    {{- if .Options}}
+    <label class="lbl" for="ce-from">Copy all secrets from</label>
+    <select class="f" id="ce-from" name="from" required>
+      {{- range .Options}}<option value="{{.}}">{{.}}</option>{{end}}
+    </select>
+    {{- else}}
+    <p class="muted">There are no other environments to copy from.</p>
+    {{- end}}
+    {{- if .Error}}<div class="err" role="alert">{{.Error}}</div>{{end}}
+    <div class="form-actions">
+      <button type="button" class="btn" data-close-dialog>Cancel</button>
+      {{- if .Options}}<button type="submit" class="btn btn-primary">Copy</button>{{end}}
+    </div>
+  </form>
+  {{- end}}
+</div></div>
+{{end}}
