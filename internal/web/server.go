@@ -36,6 +36,7 @@ type server struct {
 	cookieName   string
 	secureCookie bool
 	origin       string // scheme://host[:port] of BaseURL
+	imports      *pendingStore[pendingImport]
 }
 
 // NewFromApp builds the production rate limiters and API handler, then New.
@@ -74,6 +75,7 @@ func New(d Deps) (http.Handler, error) {
 		pages:        pages,
 		cookieName:   "__Host-athena_session",
 		secureCookie: true,
+		imports:      newPendingStore[pendingImport](pendingTTL),
 		origin:       originOf(d.App.Cfg.BaseURL.Scheme, d.App.Cfg.BaseURL.Host),
 	}
 	if d.App.Cfg.InsecureCookies {
@@ -100,6 +102,7 @@ func (s *server) routes() (http.Handler, error) {
 	s.handle(mux, "GET /{$}", s.home)
 	s.registerProjectRoutes(mux)
 	s.registerSecretRoutes(mux)
+	s.registerImportRoutes(mux)
 	s.handle(mux, "POST /logout", s.logout)
 
 	return s.securityHeaders(mux), nil

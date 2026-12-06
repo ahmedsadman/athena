@@ -1,0 +1,40 @@
+{{define "title"}}Import preview · Athena{{end}}
+
+{{define "content"}}
+{{- with .Data}}
+<div class="page-head">
+  <div>
+    <div class="crumb">{{.Project.Name}} / {{.Env.Name}}</div>
+    <h1 class="title">Import into {{.Project.Name}} / {{.Env.Name}}</h1>
+    <p class="muted">From {{.Source}} · {{plural .Total "key"}} found. Nothing is saved until you confirm.</p>
+  </div>
+</div>
+<form method="post" action="{{.Base}}/import/{{.ID}}/confirm" hx-post="{{.Base}}/import/{{.ID}}/confirm" hx-target="#main">
+  <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+  {{- if .Error}}<div class="err" role="alert">{{.Error}}</div>{{end}}
+  <table class="table">
+    <thead><tr><th class="col-check"></th><th class="col-key">Key</th><th>Status</th><th></th></tr></thead>
+    <tbody>
+      {{- range .Rows}}
+      <tr>
+        <td class="col-check"><input type="checkbox" name="keys" value="{{.Key}}"{{if .Checked}} checked{{end}} aria-label="Import {{.Key}}"></td>
+        <td class="col-key"><code>{{.Key}}</code></td>
+        <td><span class="tag tag-{{.Status}}">{{.Status}}</span></td>
+        <td class="col-actions">
+          {{- if eq .Status "changed"}}
+          <span id="cmp-{{.Key}}"><button type="button" class="btn-link" hx-post="{{$.Data.Base}}/import/{{$.Data.ID}}/compare/{{.Key}}" hx-target="#cmp-{{.Key}}" hx-swap="innerHTML">compare</button></span>
+          {{- end}}
+        </td>
+      </tr>
+      {{- end}}
+    </tbody>
+  </table>
+  <p class="hint">Keys already in {{.Env.Name}} but missing from the file are left alone.</p>
+  <p class="hint">Values containing $ or ${VAR} are stored literally; references are not expanded.</p>
+  <div class="form-actions">
+    <a class="btn" href="{{.Base}}">Cancel</a>
+    <button type="submit" class="btn btn-primary"{{if not .Selected}} disabled{{end}}>Import {{.Selected}} selected</button>
+  </div>
+</form>
+{{- end}}
+{{end}}
