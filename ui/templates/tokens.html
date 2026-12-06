@@ -1,0 +1,55 @@
+{{define "title"}}Tokens · Athena{{end}}
+
+{{define "content"}}
+{{- with .Data}}
+{{- if .OOB}}<div id="dialog" hx-swap-oob="true"></div>{{end}}
+<div class="page-head">
+  <h1 class="title">Tokens</h1>
+  <div class="actions">
+    <a class="btn btn-primary" href="/tokens/new" hx-get="/tokens/new" hx-target="#dialog">+ New token</a>
+  </div>
+</div>
+{{- with .Revealed}}
+<div class="banner banner-warn" role="status">
+  <b>Copy this token now. You won't see it again.</b>
+  <code class="secret-once mono" id="token-once">{{.Plaintext}}</code>
+  <button type="button" class="btn btn-sm" data-copy-target="token-once">Copy</button>
+  <a class="btn btn-sm" href="/tokens/{{.ID}}/snippet" hx-get="/tokens/{{.ID}}/snippet" hx-target="#dialog">Show snippet</a>
+</div>
+{{- end}}
+{{- if .Rows}}
+<table class="table">
+  <thead><tr><th>Name</th><th>Can read</th><th>Status</th><th>Created</th><th>Last used</th><th>Expires</th><th></th></tr></thead>
+  <tbody>
+  {{- range .Rows}}
+  <tr{{if .Dim}} class="row-dim"{{end}}>
+    <td><b>{{.Name}}</b><div class="small muted mono">{{.Prefix}}…</div></td>
+    <td><code>{{.Env}}</code></td>
+    <td><span class="tag {{.StatusClass}}">{{.StatusText}}</span></td>
+    <td class="muted">{{.Created}}</td>
+    <td class="muted">{{.LastUsed}}</td>
+    <td class="muted">{{.Expires}}</td>
+    <td class="col-actions">
+      <span class="row-actions">
+        <a class="btn-link" href="/tokens/{{.ID}}/snippet" hx-get="/tokens/{{.ID}}/snippet" hx-target="#dialog">snippet</a>
+        {{- if .CanRevoke}}
+        <button type="button" class="btn-link danger" hx-post="/tokens/{{.ID}}/revoke" hx-confirm="Revoke {{.Name}}? Anything using it will stop working.">Revoke</button>
+        {{- end}}
+        {{- if .CanDelete}}
+        <button type="button" class="btn-link danger" hx-post="/tokens/{{.ID}}/delete" hx-confirm="Delete {{.Name}}?">Delete</button>
+        {{- end}}
+      </span>
+    </td>
+  </tr>
+  {{- end}}
+  </tbody>
+</table>
+{{- else}}
+<div class="empty">
+  <h2 class="title">No tokens yet</h2>
+  <p class="muted">Create a token so GitHub Actions or a server can read one environment.</p>
+</div>
+{{- end}}
+<div class="table-foot">Tokens can't be extended. Create a new one and swap it in GitHub (a leaked token stays dead).</div>
+{{- end}}
+{{end}}

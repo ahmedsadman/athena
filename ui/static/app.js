@@ -57,9 +57,24 @@
     );
   }
 
+  // Copy text already on the page (the one-time token banner).
+  function copyText(btn, el) {
+    if (!el || !navigator.clipboard) { flash(btn, "Copy failed"); return; }
+    navigator.clipboard.writeText(el.textContent).then(
+      function () { flash(btn, "Copied"); },
+      function () { flash(btn, "Copy failed"); }
+    );
+  }
+
   document.addEventListener("click", function (ev) {
     var t = ev.target;
     if (!(t instanceof Element)) return;
+    var src = t.closest("[data-copy-target]");
+    if (src) {
+      ev.preventDefault();
+      copyText(src, document.getElementById(src.getAttribute("data-copy-target")));
+      return;
+    }
     var btn = t.closest("[data-copy-url]");
     if (btn) {
       ev.preventDefault();
