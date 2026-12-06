@@ -118,8 +118,10 @@ func envConflict(name string) string {
 // splitEnvs splits a comma list, trimming spaces and dropping empties.
 func splitEnvs(s string) []string {
 	var out []string
+	seen := map[string]bool{}
 	for _, part := range strings.Split(s, ",") {
-		if part = strings.TrimSpace(part); part != "" {
+		if part = strings.TrimSpace(part); part != "" && !seen[part] {
+			seen[part] = true
 			out = append(out, part)
 		}
 	}
@@ -295,6 +297,10 @@ func (s *server) renameProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	newName := strings.TrimSpace(r.PostFormValue("new_name"))
+	if newName == p.Name {
+		redirect(w, r, projectPath(p.Name))
+		return
+	}
 	if err := s.app.Vault.RenameProject(r.Context(), p.ID, newName); err != nil {
 		msg, ok := formError(err, projectConflict(newName))
 		if !ok {
@@ -359,6 +365,10 @@ func (s *server) renameEnv(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	newName := strings.TrimSpace(r.PostFormValue("new_name"))
+	if newName == env.Name {
+		redirect(w, r, envPath(p.Name, env.Name))
+		return
+	}
 	if err := s.app.Vault.RenameEnvironment(r.Context(), env.ID, newName); err != nil {
 		msg, ok := formError(err, envConflict(newName))
 		if !ok {
@@ -405,7 +415,7 @@ func (s *server) registerProjectRoutes(mux *http.ServeMux) {
 	s.handle(mux, "POST /projects/{project}/rename", s.renameProject)
 	s.handle(mux, "GET /projects/{project}/delete", s.projectDeleteDialog)
 	s.handle(mux, "POST /projects/{project}/delete", s.deleteProject)
-	s.handle(mux, "GET /projects/{project}/envs/new", s.newEnvDialog)
+	s.handle(mux, "GET /dialogs/new-env/{project}", s.newEnvDialog)
 	s.handle(mux, "POST /projects/{project}/envs", s.createEnv)
 	s.handle(mux, "GET /projects/{project}/envs/{env}", s.envPage)
 	s.handle(mux, "GET /projects/{project}/envs/{env}/rename", s.renameEnvDialog)

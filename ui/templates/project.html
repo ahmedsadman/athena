@@ -24,7 +24,7 @@
 <div class="empty">
   <h2 class="title">No environments</h2>
   <p class="muted">Add an environment such as dev, staging or prod.</p>
-  <a class="btn btn-primary" href="/projects/{{.Data.Project.Name}}/envs/new" hx-get="/projects/{{.Data.Project.Name}}/envs/new" hx-target="#dialog">+ Add environment</a>
+  <a class="btn btn-primary" href="/dialogs/new-env/{{.Data.Project.Name}}" hx-get="/dialogs/new-env/{{.Data.Project.Name}}" hx-target="#dialog">+ Add environment</a>
 </div>
 {{- end}}
 {{end}}

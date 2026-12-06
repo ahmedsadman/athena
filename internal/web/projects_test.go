@@ -86,7 +86,7 @@ func TestInvalidProjectName422(t *testing.T) {
 	e := newTestEnv(t)
 	c := e.login(t)
 	resp, body := e.post(t, c, "/projects", url.Values{"name": {"Billing API"}, "environments": {"dev"}})
-	if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "dialog") {
+	if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "dialog") || !strings.Contains(body, "Use lowercase letters, digits and dashes") {
 		t.Fatalf("status %d body %q", resp.StatusCode, body)
 	}
 	resp, _ = e.post(t, c, "/projects", url.Values{"name": {"ok"}, "environments": {" , "}})
@@ -109,8 +109,8 @@ func TestRenameEnvironment(t *testing.T) {
 	if r, _ := e.get(t, c, "/projects/billing-api/envs/production"); r.StatusCode != http.StatusOK {
 		t.Fatalf("new url: %d", r.StatusCode)
 	}
-	if ev := e.auditEvents(t); ev[0] != "environment.renamed" {
-		t.Fatalf("audit %v", ev)
+	if r := e.lastAudit(t); r.Event != "environment.renamed" || r.Meta["old"] != "prod" || r.Meta["new"] != "production" {
+		t.Fatalf("audit %+v", r)
 	}
 }
 
@@ -122,8 +122,8 @@ func TestRenameProject(t *testing.T) {
 	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/projects/billing" {
 		t.Fatalf("status %d loc %q", resp.StatusCode, resp.Header.Get("Location"))
 	}
-	if ev := e.auditEvents(t); ev[0] != "project.renamed" {
-		t.Fatalf("audit %v", ev)
+	if r := e.lastAudit(t); r.Event != "project.renamed" || r.Meta["old"] != "billing-api" || r.Meta["new"] != "billing" {
+		t.Fatalf("audit %+v", r)
 	}
 	resp, body := e.post(t, c, "/projects/billing/rename", url.Values{"new_name": {"Bad Name"}})
 	if resp.StatusCode != http.StatusUnprocessableEntity {
@@ -163,8 +163,8 @@ func TestDeleteEnvRequiresExactConfirm(t *testing.T) {
 	if r, _ := e.get(t, c, "/projects/billing-api/envs/prod"); r.StatusCode != http.StatusNotFound {
 		t.Fatalf("env still there: %d", r.StatusCode)
 	}
-	if ev := e.auditEvents(t); ev[0] != "environment.deleted" {
-		t.Fatalf("audit %v", ev)
+	if r := e.lastAudit(t); r.Event != "environment.deleted" || r.Meta["secrets"] != float64(0) || r.Meta["tokens"] != float64(0) {
+		t.Fatalf("audit %+v", r)
 	}
 }
 
@@ -180,8 +180,8 @@ func TestDeleteProject(t *testing.T) {
 	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/" {
 		t.Fatalf("delete: %d %q", resp.StatusCode, resp.Header.Get("Location"))
 	}
-	if ev := e.auditEvents(t); ev[0] != "project.deleted" {
-		t.Fatalf("audit %v", ev)
+	if r := e.lastAudit(t); r.Event != "project.deleted" || r.Meta["secrets"] != float64(0) || r.Meta["tokens"] != float64(0) {
+		t.Fatalf("audit %+v", r)
 	}
 }
 
@@ -209,7 +209,7 @@ func TestDeleteEnvDialogShowsCounts(t *testing.T) {
 	p, _ := e.app.Vault.ProjectByName(ctx, "billing-api")
 	env, _ := e.app.Vault.EnvironmentByName(ctx, p.ID, "prod")
 	for _, k := range []string{"A", "B"} {
-		if _, err := e.app.Vault.PutSecret(ctx, env.ID, k, "v"); err != nil {
+		if _, err := e.app.Vault.PutSecret(ctx, env.ID, k, "topsecretvalue"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -223,10 +223,10 @@ func TestDeleteEnvDialogShowsCounts(t *testing.T) {
 	if !strings.Contains(body, "billing-api/prod") {
 		t.Fatalf("dialog missing confirm phrase")
 	}
-	if strings.Contains(body, "v</") {
-		t.Fatal("secret value rendered?")
+	if strings.Contains(body, "topsecretvalue") {
+		t.Fatal("secret value rendered")
 	}
-	for _, path := range []string{"/dialogs/new-project", "/projects/billing-api/envs/new", "/projects/billing-api/delete"} {
+	for _, path := range []string{"/dialogs/new-project", "/dialogs/new-env/billing-api", "/projects/billing-api/delete"} {
 		if r, b := e.get(t, c, path); r.StatusCode != http.StatusOK || !strings.Contains(b, "scrim") {
 			t.Fatalf("%s: %d", path, r.StatusCode)
 		}
@@ -246,5 +246,59 @@ func TestEnvPageListsKeys(t *testing.T) {
 	_, body := e.get(t, c, "/projects/billing-api/envs/dev")
 	if !strings.Contains(body, "DB_URL") || strings.Contains(body, "supersecretvalue") {
 		t.Fatalf("body %q", body)
+	}
+}
+
+func TestEnvNamedNewIsReachable(t *testing.T) {
+	e := newTestEnv(t)
+	c := e.login(t)
+	createProject(t, e, c, "billing-api", "dev, new")
+	resp, body := e.get(t, c, "/projects/billing-api/envs/new")
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, "<html") || strings.Contains(body, "New environment") {
+		t.Fatalf("status %d body %q", resp.StatusCode, body)
+	}
+}
+
+func TestCreateProjectDedupesEnvs(t *testing.T) {
+	e := newTestEnv(t)
+	c := e.login(t)
+	resp := createProject(t, e, c, "billing-api", "dev, dev, prod")
+	if resp.Header.Get("Location") != "/projects/billing-api/envs/dev" {
+		t.Fatalf("location %q", resp.Header.Get("Location"))
+	}
+}
+
+func TestRenameToSameNameIsNoop(t *testing.T) {
+	e := newTestEnv(t)
+	c := e.login(t)
+	createProject(t, e, c, "billing-api", "dev")
+	resp, _ := e.post(t, c, "/projects/billing-api/rename", url.Values{"new_name": {"billing-api"}})
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/projects/billing-api" {
+		t.Fatalf("project: %d %q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	resp, _ = e.post(t, c, "/projects/billing-api/envs/dev/rename", url.Values{"new_name": {"dev"}})
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/projects/billing-api/envs/dev" {
+		t.Fatalf("env: %d %q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+}
+
+func TestMutationsOnUnknownTargets404(t *testing.T) {
+	e := newTestEnv(t)
+	c := e.login(t)
+	createProject(t, e, c, "billing-api", "dev")
+	for _, tc := range []struct {
+		path string
+		form url.Values
+	}{
+		{"/projects/nope/rename", url.Values{"new_name": {"x"}}},
+		{"/projects/nope/delete", url.Values{"confirm": {"nope"}}},
+		{"/projects/nope/envs", url.Values{"name": {"x"}}},
+		{"/projects/nope/envs/dev/rename", url.Values{"new_name": {"x"}}},
+		{"/projects/billing-api/envs/nope/rename", url.Values{"new_name": {"x"}}},
+		{"/projects/billing-api/envs/nope/delete", url.Values{"confirm": {"billing-api/nope"}}},
+	} {
+		if resp, _ := e.post(t, c, tc.path, tc.form); resp.StatusCode != http.StatusNotFound {
+			t.Errorf("%s: %d", tc.path, resp.StatusCode)
+		}
 	}
 }
