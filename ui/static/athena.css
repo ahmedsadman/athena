@@ -408,3 +408,8 @@ select.f { width: auto; min-width: 140px; }
 .table .err { color: var(--danger); font-size: 11px; margin-top: 3px; }
 .table .col-actions .btn { margin-left: 4px; }
 .mono { font-family: var(--mono); }
+
+/* ---------- Tokens ---------- */
+
+.row-dim { opacity: 0.6; }
+.tag-expiring { box-shadow: 0 0 0 1px var(--warn-border); }

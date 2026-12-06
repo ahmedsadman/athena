@@ -1,0 +1,48 @@
+{{define "dialog_new_token"}}
+<div class="scrim"><div class="dialog">
+  {{- with .Data}}
+  <form method="post" action="/tokens" hx-post="/tokens" hx-target="#main">
+    <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+    <h2 class="title">New token</h2>
+    <label class="lbl" for="nt-name">Name</label>
+    <input class="f{{if .NameErr}} invalid{{end}}" id="nt-name" name="name" value="{{.Name}}" autocomplete="off" autofocus required>
+    <div class="hint">lowercase, digits, dashes, e.g. gh-billing-deploy</div>
+    {{- if .NameErr}}<div class="err" role="alert">{{.NameErr}}</div>{{end}}
+
+    <label class="lbl" for="nt-env">Can read</label>
+    {{- if .Options}}
+    <select class="f{{if .EnvErr}} invalid{{end}}" id="nt-env" name="env" required>
+      {{- $sel := .Env}}
+      {{- range .Options}}<option value="{{.}}"{{if eq . $sel}} selected{{end}}>{{.}}</option>{{end}}
+    </select>
+    {{- else}}
+    <div class="hint">Create a project and environment first.</div>
+    {{- end}}
+    {{- if .EnvErr}}<div class="err" role="alert">{{.EnvErr}}</div>{{end}}
+
+    <div class="lbl">Expires</div>
+    <div class="choices">
+      {{- $x := .Expiry}}
+      <input type="radio" id="nt-x30" name="expiry" value="30d"{{if eq $x "30d"}} checked{{end}}><label class="btn btn-sm" for="nt-x30">30 days</label>
+      <input type="radio" id="nt-x90" name="expiry" value="90d"{{if eq $x "90d"}} checked{{end}}><label class="btn btn-sm" for="nt-x90">90 days</label>
+      <input type="radio" id="nt-x1y" name="expiry" value="1y"{{if eq $x "1y"}} checked{{end}}><label class="btn btn-sm" for="nt-x1y">1 year</label>
+      <input type="radio" id="nt-xc" name="expiry" value="custom"{{if eq $x "custom"}} checked{{end}}><label class="btn btn-sm" for="nt-xc">Custom</label>
+      <input type="radio" id="nt-xn" name="expiry" value="never"{{if eq $x "never"}} checked{{end}}><label class="btn btn-sm" for="nt-xn">Never</label>
+    </div>
+    <input class="f mt{{if .ExpiryErr}} invalid{{end}}" type="date" name="custom_date" value="{{.CustomDate}}" aria-label="Custom expiry date">
+    {{- if .Hint}}<div class="hint">{{.Hint}}</div>{{end}}
+    {{- if .ExpiryErr}}<div class="err" role="alert">{{.ExpiryErr}}</div>{{end}}
+
+    <label class="lbl" for="nt-ips">Allowed IPs <span class="muted">(optional)</span></label>
+    <textarea class="f{{if .IPsErr}} invalid{{end}}" id="nt-ips" name="allowed_ips" rows="2" placeholder="203.0.113.7, 10.0.0.0/24">{{.IPs}}</textarea>
+    <div class="hint">Leave empty for GitHub-hosted runners (their IPs change constantly).</div>
+    {{- if .IPsErr}}<div class="err" role="alert">{{.IPsErr}}</div>{{end}}
+
+    <div class="form-actions">
+      <button type="button" class="btn" data-close-dialog>Cancel</button>
+      <button type="submit" class="btn btn-primary"{{if not .Options}} disabled{{end}}>Create token</button>
+    </div>
+  </form>
+  {{- end}}
+</div></div>
+{{end}}

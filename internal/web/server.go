@@ -103,6 +103,7 @@ func (s *server) routes() (http.Handler, error) {
 	s.registerProjectRoutes(mux)
 	s.registerSecretRoutes(mux)
 	s.registerImportRoutes(mux)
+	s.registerTokenRoutes(mux)
 	s.handle(mux, "POST /logout", s.logout)
 
 	return s.securityHeaders(mux), nil
