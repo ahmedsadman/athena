@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"path"
 	"strings"
+
+	"athena/internal/vault"
 )
 
 // Template conventions (ui/templates):
@@ -33,10 +35,22 @@ type view struct {
 	Authed  bool   // whether a session is attached
 	Version string
 	Data    any // page-specific data
+
+	// Sidebar (only when Authed): every project, and the names in the request
+	// path ({project}, {env}) so the sidebar and tabs can highlight them.
+	Projects   []vault.Project
+	CurProject string
+	CurEnv     string
 }
 
 var funcs = template.FuncMap{
 	"hasPrefix": strings.HasPrefix,
+	"plural": func(n int, noun string) string {
+		if n == 1 {
+			return "1 " + noun
+		}
+		return fmt.Sprintf("%d %ss", n, noun)
+	},
 }
 
 func isShared(p string) bool {
@@ -90,13 +104,23 @@ func parseTemplates(fsys fs.FS) (*templates, error) {
 
 func (s *server) view(r *http.Request, data any) view {
 	sess := sessionFrom(r)
-	return view{
-		CSRF:    sess.CSRFToken,
-		Path:    r.URL.Path,
-		Authed:  sess.IDHash != "",
-		Version: s.app.Version,
-		Data:    data,
+	v := view{
+		CSRF:       sess.CSRFToken,
+		Path:       r.URL.Path,
+		Authed:     sess.IDHash != "",
+		Version:    s.app.Version,
+		Data:       data,
+		CurProject: r.PathValue("project"),
+		CurEnv:     r.PathValue("env"),
 	}
+	if v.Authed {
+		projects, err := s.app.Vault.ListProjects(r.Context())
+		if err != nil {
+			log.Printf("web: list projects for sidebar: %v", err)
+		}
+		v.Projects = projects
+	}
+	return v
 }
 
 // render writes page with status: the full layout normally, or only the

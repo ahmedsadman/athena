@@ -1,0 +1,9 @@
+{{define "env_tabs"}}
+{{- $p := .Data.Project.Name}}{{$cur := .CurEnv}}
+<nav class="tabs" aria-label="Environments">
+  {{- range .Data.Envs}}
+  <a class="tab" href="/projects/{{$p}}/envs/{{.Name}}"{{if eq .Name $cur}} aria-current="page"{{end}}>{{.Name}}</a>
+  {{- end}}
+  <a class="tab tab-add" href="/projects/{{$p}}/envs/new" hx-get="/projects/{{$p}}/envs/new" hx-target="#dialog" title="Add environment" aria-label="Add environment">+</a>
+</nav>
+{{end}}

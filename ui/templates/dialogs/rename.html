@@ -1,0 +1,17 @@
+{{define "dialog_rename"}}
+<div class="scrim"><div class="dialog dialog-narrow">
+  {{- with .Data}}
+  <form method="post" action="{{.Action}}" hx-post="{{.Action}}" hx-target="#dialog">
+    <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+    <h2 class="title">{{.Title}}</h2>
+    <label class="lbl" for="rn-name">New name</label>
+    <input class="f{{if .Error}} invalid{{end}}" id="rn-name" name="new_name" value="{{.Value}}" autocomplete="off" autofocus required>
+    {{- if .Error}}<div class="err" role="alert">{{.Error}}</div>{{end}}
+    <div class="form-actions">
+      <button type="button" class="btn" data-close-dialog>Cancel</button>
+      <button type="submit" class="btn btn-primary">Rename</button>
+    </div>
+  </form>
+  {{- end}}
+</div></div>
+{{end}}

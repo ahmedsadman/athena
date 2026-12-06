@@ -1,0 +1,18 @@
+{{define "dialog_confirm_delete"}}
+<div class="scrim"><div class="dialog">
+  {{- with .Data}}
+  <form method="post" action="{{.Action}}" hx-post="{{.Action}}" hx-target="#dialog">
+    <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+    <h2 class="title danger">{{.Title}}</h2>
+    <p>This permanently deletes <b>{{plural .Secrets "secret"}}</b> and revokes <b>{{plural .Tokens "token"}}</b> that read it. Deploys using those tokens will fail.</p>
+    <label class="lbl" for="cd-confirm">Type <code>{{.Confirm}}</code> to confirm</label>
+    <input class="f{{if .Error}} invalid{{end}}" id="cd-confirm" name="confirm" autocomplete="off" autofocus required>
+    {{- if .Error}}<div class="err" role="alert">{{.Error}}</div>{{end}}
+    <div class="form-actions">
+      <button type="button" class="btn" data-close-dialog>Cancel</button>
+      <button type="submit" class="btn btn-danger">{{.Button}}</button>
+    </div>
+  </form>
+  {{- end}}
+</div></div>
+{{end}}
