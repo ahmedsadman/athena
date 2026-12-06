@@ -1,0 +1,49 @@
+{{define "title"}}Audit log · Athena{{end}}
+
+{{define "content"}}
+{{- with .Data}}
+<div class="page-head">
+  <h1 class="title">Audit log</h1>
+  <form id="audit-filters" class="actions" method="get" action="/audit" hx-get="/audit" hx-target="#main" hx-trigger="change" hx-include="#audit-filters" hx-push-url="true">
+    <select class="f" name="project" aria-label="Project">
+      <option value="">All projects</option>
+      {{- $p := .Project}}
+      {{- range .Projects}}
+      <option value="{{.}}"{{if eq . $p}} selected{{end}}>{{.}}</option>
+      {{- end}}
+    </select>
+    <select class="f" name="area" aria-label="Event area">
+      <option value="">All events</option>
+      {{- $a := .Area}}
+      {{- range .Areas}}
+      <option value="{{.Value}}"{{if eq .Value $a}} selected{{end}}>{{.Label}}</option>
+      {{- end}}
+    </select>
+    <noscript><button type="submit" class="btn btn-sm">Filter</button></noscript>
+  </form>
+</div>
+{{- if .Rows}}
+<table class="table">
+  <thead><tr><th>When</th><th>Who</th><th>Event</th><th>Target</th><th>IP</th></tr></thead>
+  <tbody>
+  {{- range .Rows}}
+  <tr data-audit-row{{if .Failure}} class="failure"{{end}}>
+    <td class="muted">{{.When}}</td>
+    <td>{{.Who}}</td>
+    <td class="event">{{.Event}}</td>
+    <td>{{if eq .Target "—"}}<span class="muted">—</span>{{else}}<code>{{.Target}}</code>{{end}}</td>
+    <td class="muted">{{.IP}}</td>
+  </tr>
+  {{- end}}
+  </tbody>
+</table>
+{{- else}}
+<p class="muted">No entries.</p>
+{{- end}}
+<div class="actions">
+  {{- if .PrevURL}}<a class="btn btn-sm" href="{{.PrevURL}}" hx-get="{{.PrevURL}}" hx-target="#main" hx-push-url="true">Previous</a>{{end}}
+  {{- if .NextURL}}<a class="btn btn-sm" href="{{.NextURL}}" hx-get="{{.NextURL}}" hx-target="#main" hx-push-url="true">Next</a>{{end}}
+</div>
+<div class="table-foot">Never contains secret values, only key names.</div>
+{{- end}}
+{{end}}
