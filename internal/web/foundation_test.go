@@ -29,7 +29,7 @@ func checkSecurityHeaders(t *testing.T, label string, h http.Header) {
 		"Content-Security-Policy":   wantCSP,
 		"Strict-Transport-Security": "max-age=63072000; includeSubDomains",
 		"X-Content-Type-Options":    "nosniff",
-		"Referrer-Policy":           "no-referrer",
+		"Referrer-Policy":           "same-origin",
 		"Permissions-Policy":        "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
 	}
 	for k, v := range want {
@@ -124,15 +124,12 @@ func TestNotSetUpMessage(t *testing.T) {
 	}
 }
 
-// The Referrer-Policy header is no-referrer, under which browsers send
-// "Origin: null" (and no Referer) on plain form POSTs. The document-level
-// same-origin policy keeps the real Origin on same-origin form submissions
-// (login, logout) while still sending nothing cross-origin.
-func TestLoginPageSetsSameOriginReferrerMeta(t *testing.T) {
+// No referrer meta: the policy comes from the response header alone.
+func TestLayoutHasNoReferrerMeta(t *testing.T) {
 	e := newTestEnv(t)
 	_, body := e.get(t, e.client(t), "/login")
-	if !strings.Contains(body, `<meta name="referrer" content="same-origin">`) {
-		t.Fatalf("login page lacks referrer meta: %q", body)
+	if strings.Contains(body, `name="referrer"`) {
+		t.Fatalf("layout carries a referrer meta tag: %q", body)
 	}
 }
 
@@ -429,7 +426,6 @@ func TestAuthenticatedNoStore(t *testing.T) {
 		`<meta name="htmx-config" content='{"allowEval":false,"includeIndicatorStyles":false,"allowScriptTags":false,"selfRequestsOnly":true}'>`,
 		`hx-headers='{"X-CSRF-Token":"`,
 		`<div id="dialog"></div>`,
-		`<meta name="referrer" content="same-origin">`,
 		`name="csrf_token"`,
 		`/static/htmx.min.js`,
 		`/static/app.js`,
