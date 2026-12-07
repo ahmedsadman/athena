@@ -67,11 +67,13 @@ offline now.** Without it the database cannot be read. The container runs as UID
 
 ### 2. GitHub variables and secrets
 
-Repository variables (Settings, Secrets and variables, Actions, Variables):
+Deployment settings (Settings, Secrets and variables, Actions). Each can be a repository
+variable or, if you prefer not to expose your host and domain, a secret; the workflow reads the
+secret first, then the variable. Secret values are masked as `***` in workflow logs.
 
-| Variable | Example | Notes |
+| Setting | Example | Notes |
 |---|---|---|
-| `ATHENA_DEPLOY_HOST` | `203.0.113.10` | The deploy job only runs when this is set. |
+| `ATHENA_DEPLOY_HOST` | `203.0.113.10` | Required. Without it (and `ATHENA_DOMAIN`) the deploy job skips itself. |
 | `ATHENA_DOMAIN` | `athena.example.com` | Public host name; kamal-proxy gets a Let's Encrypt certificate for it. |
 | `ATHENA_DEPLOY_USER` | `deploy` | Optional, defaults to `root`. |
 | `ATHENA_TRUSTED_PROXIES` | `172.16.0.0/12` | CIDR of the docker network kamal-proxy runs on. Kamal always runs Athena behind kamal-proxy, so the deploy config falls back to `172.16.0.0/12` (Docker's default bridge range) when this is unset; override it only if your docker networks use another range. |
