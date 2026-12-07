@@ -258,15 +258,11 @@ func (s *server) loadToken(w http.ResponseWriter, r *http.Request) (tokens.Token
 		return tokens.Token{}, false
 	}
 	t, err := s.app.Tokens.Get(r.Context(), id)
-	switch {
-	case err == nil:
-		return t, true
-	case errors.Is(err, store.ErrNotFound):
-		notFound(w)
-	default:
-		serverError(w, "load token", err)
+	if err != nil {
+		s.fail(w, "load token", err)
+		return tokens.Token{}, false
 	}
-	return tokens.Token{}, false
+	return t, true
 }
 
 func (s *server) snippetDialog(w http.ResponseWriter, r *http.Request) {
@@ -295,11 +291,7 @@ func (s *server) revokeToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.app.Tokens.Revoke(r.Context(), t.ID, "revoked by admin"); err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			notFound(w)
-			return
-		}
-		serverError(w, "revoke token", err)
+		s.fail(w, "revoke token", err)
 		return
 	}
 	if t.RevokedAt == nil {
@@ -314,14 +306,11 @@ func (s *server) deleteToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.app.Tokens.Delete(r.Context(), t.ID); err != nil {
-		switch {
-		case errors.Is(err, tokens.ErrStillActive):
+		if errors.Is(err, tokens.ErrStillActive) {
 			http.Error(w, "Cannot delete: "+tokens.ErrStillActive.Error()+".", http.StatusConflict)
-		case errors.Is(err, store.ErrNotFound):
-			notFound(w)
-		default:
-			serverError(w, "delete token", err)
+			return
 		}
+		s.fail(w, "delete token", err)
 		return
 	}
 	s.audit(r, tokenAudit(t, audit.TokenDeleted))

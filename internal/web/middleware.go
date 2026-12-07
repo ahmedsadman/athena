@@ -145,8 +145,7 @@ func (s *server) requireSession(next http.Handler) http.Handler {
 			return
 		}
 		if err != nil {
-			log.Printf("web: load session: %v", err)
-			http.Error(w, "Internal error", http.StatusInternalServerError)
+			serverError(w, "load session", err)
 			return
 		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), sessionKey, sess)))

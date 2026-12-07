@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"html/template"
 	"io/fs"
@@ -10,6 +11,7 @@ import (
 	"path"
 	"strings"
 
+	"athena/internal/store"
 	"athena/internal/vault"
 )
 
@@ -135,8 +137,7 @@ func (s *server) view(r *http.Request, data any) view {
 func (s *server) render(w http.ResponseWriter, r *http.Request, status int, page string, data any) {
 	t, ok := s.pages.pages[page]
 	if !ok {
-		log.Printf("web: unknown page %q", page)
-		http.Error(w, "Internal error", http.StatusInternalServerError)
+		serverError(w, "render", fmt.Errorf("unknown page %q", page))
 		return
 	}
 	name := "layout"
@@ -155,8 +156,7 @@ func (s *server) renderFragment(w http.ResponseWriter, r *http.Request, status i
 func (s *server) execute(w http.ResponseWriter, t *template.Template, status int, name string, v view) {
 	var buf bytes.Buffer
 	if err := t.ExecuteTemplate(&buf, name, v); err != nil {
-		log.Printf("web: render %s: %v", name, err)
-		http.Error(w, "Internal error", http.StatusInternalServerError)
+		serverError(w, "render "+name, err)
 		return
 	}
 	h := w.Header()
@@ -164,4 +164,31 @@ func (s *server) execute(w http.ResponseWriter, t *template.Template, status int
 	h.Add("Vary", "HX-Request")
 	w.WriteHeader(status)
 	_, _ = buf.WriteTo(w)
+}
+
+// serverError logs err and answers a generic 500; details stay in the log.
+func serverError(w http.ResponseWriter, what string, err error) {
+	log.Printf("web: %s: %v", what, err)
+	http.Error(w, "Internal error", http.StatusInternalServerError)
+}
+
+func notFound(w http.ResponseWriter) { http.Error(w, "Not found", http.StatusNotFound) }
+
+// fail answers ErrNotFound with 404 and any other error with a logged 500.
+func (s *server) fail(w http.ResponseWriter, what string, err error) {
+	if errors.Is(err, store.ErrNotFound) {
+		notFound(w)
+		return
+	}
+	serverError(w, what, err)
+}
+
+// redirect sends the browser to loc: HX-Redirect for htmx, 303 otherwise.
+func redirect(w http.ResponseWriter, r *http.Request, loc string) {
+	if isHTMX(r) {
+		w.Header().Set("HX-Redirect", loc)
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	http.Redirect(w, r, loc, http.StatusSeeOther) //nolint:gosec // loc is built by the server from escaped path segments, never from a request URL
 }

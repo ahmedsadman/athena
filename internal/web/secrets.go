@@ -105,15 +105,11 @@ func (s *server) secretCtx(w http.ResponseWriter, r *http.Request) (vault.Projec
 // secretValue fetches the secret's value, writing 404/500 on failure.
 func (s *server) secretValue(w http.ResponseWriter, r *http.Request, env vault.Environment, key string) (string, bool) {
 	v, err := s.app.Vault.GetSecret(r.Context(), env.ID, key)
-	switch {
-	case err == nil:
-		return v, true
-	case errors.Is(err, vault.ErrNotFound):
-		notFound(w)
-	default:
-		serverError(w, "get secret", err)
+	if err != nil {
+		s.fail(w, "get secret", err)
+		return "", false
 	}
-	return "", false
+	return v, true
 }
 
 func (s *server) meta(w http.ResponseWriter, r *http.Request, env vault.Environment, key string) (vault.SecretMeta, bool) {
@@ -312,13 +308,9 @@ func (s *server) secretUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.app.Vault.UpdateSecret(r.Context(), env.ID, key, newKey, value); err != nil {
-		if errors.Is(err, vault.ErrNotFound) {
-			notFound(w)
-			return
-		}
 		msg, ok := secretError(err, newKey)
 		if !ok {
-			serverError(w, "update secret", err)
+			s.fail(w, "update secret", err)
 			return
 		}
 		fail(msg)
@@ -343,11 +335,7 @@ func (s *server) secretDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.app.Vault.DeleteSecret(r.Context(), env.ID, key); err != nil {
-		if errors.Is(err, vault.ErrNotFound) {
-			notFound(w)
-			return
-		}
-		serverError(w, "delete secret", err)
+		s.fail(w, "delete secret", err)
 		return
 	}
 	s.auditSecret(r, audit.SecretDeleted, p, env, key, nil)

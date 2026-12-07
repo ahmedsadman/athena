@@ -3,7 +3,6 @@ package web
 import (
 	"errors"
 	"fmt"
-	"log"
 	"net/http"
 	"net/url"
 	"strings"
@@ -47,35 +46,14 @@ func envPath(project, env string) string {
 	return projectPath(project) + "/envs/" + url.PathEscape(env)
 }
 
-// redirect sends the browser to loc: HX-Redirect for htmx, 303 otherwise.
-func redirect(w http.ResponseWriter, r *http.Request, loc string) {
-	if isHTMX(r) {
-		w.Header().Set("HX-Redirect", loc)
-		w.WriteHeader(http.StatusNoContent)
-		return
-	}
-	http.Redirect(w, r, loc, http.StatusSeeOther) //nolint:gosec // loc is built by the server from escaped path segments, never from a request URL
-}
-
-func serverError(w http.ResponseWriter, what string, err error) {
-	log.Printf("web: %s: %v", what, err)
-	http.Error(w, "Internal error", http.StatusInternalServerError)
-}
-
-func notFound(w http.ResponseWriter) { http.Error(w, "Not found", http.StatusNotFound) }
-
 // loadProject resolves the {project} path value, writing 404/500 on failure.
 func (s *server) loadProject(w http.ResponseWriter, r *http.Request) (vault.Project, bool) {
 	p, err := s.app.Vault.ProjectByName(r.Context(), r.PathValue("project"))
-	switch {
-	case err == nil:
-		return p, true
-	case errors.Is(err, vault.ErrNotFound):
-		notFound(w)
-	default:
-		serverError(w, "load project", err)
+	if err != nil {
+		s.fail(w, "load project", err)
+		return vault.Project{}, false
 	}
-	return vault.Project{}, false
+	return p, true
 }
 
 // loadEnv resolves {project} and {env}.
@@ -85,15 +63,11 @@ func (s *server) loadEnv(w http.ResponseWriter, r *http.Request) (vault.Project,
 		return p, vault.Environment{}, false
 	}
 	env, err := s.app.Vault.EnvironmentByName(r.Context(), p.ID, r.PathValue("env"))
-	switch {
-	case err == nil:
-		return p, env, true
-	case errors.Is(err, vault.ErrNotFound):
-		notFound(w)
-	default:
-		serverError(w, "load environment", err)
+	if err != nil {
+		s.fail(w, "load environment", err)
+		return p, vault.Environment{}, false
 	}
-	return p, vault.Environment{}, false
+	return p, env, true
 }
 
 // formError maps a vault error to the inline message of a 422 dialog.
@@ -329,11 +303,7 @@ func (s *server) deleteProject(w http.ResponseWriter, r *http.Request) {
 	}
 	sum, err := s.app.Vault.DeleteProject(r.Context(), p.ID)
 	if err != nil {
-		if errors.Is(err, vault.ErrNotFound) {
-			notFound(w)
-			return
-		}
-		serverError(w, "delete project", err)
+		s.fail(w, "delete project", err)
 		return
 	}
 	s.audit(r, audit.Entry{Event: audit.ProjectDeleted, Project: p.Name,
@@ -398,11 +368,7 @@ func (s *server) deleteEnv(w http.ResponseWriter, r *http.Request) {
 	}
 	sum, err := s.app.Vault.DeleteEnvironment(r.Context(), env.ID)
 	if err != nil {
-		if errors.Is(err, vault.ErrNotFound) {
-			notFound(w)
-			return
-		}
-		serverError(w, "delete environment", err)
+		s.fail(w, "delete environment", err)
 		return
 	}
 	s.audit(r, audit.Entry{Event: audit.EnvironmentDeleted, Project: p.Name, Environment: env.Name,
