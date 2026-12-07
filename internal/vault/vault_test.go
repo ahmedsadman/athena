@@ -7,6 +7,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"athena/internal/crypto"
 	"athena/internal/store"
@@ -465,5 +466,41 @@ func TestRenameUpdatesTokenEnvLabel(t *testing.T) {
 		if got := label(name); got != want {
 			t.Fatalf("%s: got %q want %q", name, got, want)
 		}
+	}
+}
+
+func TestSecretMetaAndCreateSecret(t *testing.T) {
+	v, _, _ := newTestVault(t)
+	p := mustProject(t, v, "app", "dev")
+	e := mustEnv(t, v, p, "dev")
+	if err := v.CreateSecret(ctx, e.ID, "DB_URL", "a\r\nb"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := v.GetSecret(ctx, e.ID, "DB_URL"); got != "a\nb" {
+		t.Fatalf("value %q", got)
+	}
+	m, err := v.SecretMeta(ctx, e.ID, "DB_URL")
+	if err != nil || m.Key != "DB_URL" || m.UpdatedAt.IsZero() || m.UpdatedAt.Location() != time.UTC {
+		t.Fatalf("meta %+v %v", m, err)
+	}
+	list, _ := v.ListSecrets(ctx, e.ID)
+	if len(list) != 1 || !list[0].UpdatedAt.Equal(m.UpdatedAt) {
+		t.Fatalf("list %v", list)
+	}
+	if err := v.CreateSecret(ctx, e.ID, "DB_URL", "other"); !errors.Is(err, ErrConflict) {
+		t.Fatalf("duplicate: %v", err)
+	}
+	if got, _ := v.GetSecret(ctx, e.ID, "DB_URL"); got != "a\nb" {
+		t.Fatalf("duplicate overwrote: %q", got)
+	}
+	var ve *validate.Error
+	if err := v.CreateSecret(ctx, e.ID, "bad key", "x"); !errors.As(err, &ve) {
+		t.Fatalf("bad key: %v", err)
+	}
+	if err := v.CreateSecret(ctx, 9999, "K", "x"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing env: %v", err)
+	}
+	if _, err := v.SecretMeta(ctx, e.ID, "NOPE"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing key: %v", err)
 	}
 }
