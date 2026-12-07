@@ -21,7 +21,7 @@ jobs:
         run: go vet ./...
       - uses: golangci/golangci-lint-action@v8
         with:
-          version: latest
+          version: v2.15.0
       - name: govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
       - name: go test
@@ -35,6 +35,8 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - name: Compute image name
         id: img
         run: echo "name=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/athena" >> "$GITHUB_OUTPUT"
@@ -52,7 +54,7 @@ jobs:
           tags: |
             type=sha,format=long,prefix=
             type=raw,value=latest,enable={{is_default_branch}}
-            type=semver,pattern={{version}}
+            type=semver,pattern=v{{version}}
       - uses: docker/build-push-action@v6
         with:
           context: .
@@ -68,8 +70,12 @@ jobs:
     if: github.ref == 'refs/heads/main' && vars.ATHENA_DEPLOY_HOST != ''
     runs-on: ubuntu-latest
     environment: production
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
     permissions:
       contents: read
+      packages: read
     env:
       ATHENA_DEPLOY_HOST: ${{ vars.ATHENA_DEPLOY_HOST }}
       ATHENA_DOMAIN: ${{ vars.ATHENA_DOMAIN }}
@@ -79,6 +85,8 @@ jobs:
       KAMAL_REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: '3.3'

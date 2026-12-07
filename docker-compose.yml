@@ -1,6 +1,6 @@
 # Before the first `docker compose up`:
 #   mkdir -p data keys && openssl rand -base64 32 > keys/master.keys
-#   sudo chown -R 65532:65532 data keys && chmod 400 keys/master.keys
+#   sudo chown -R 65532:65532 data keys && sudo chmod 400 keys/master.keys && sudo chmod 500 keys
 # ./data and ./keys must exist and be owned by UID 65532 (the container user).
 # Put ATHENA_BASE_URL (and optionally ATHENA_TRUSTED_PROXIES) in a .env file
 # next to this file, e.g. ATHENA_BASE_URL=https://athena.example.com
