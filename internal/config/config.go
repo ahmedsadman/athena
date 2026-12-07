@@ -12,7 +12,10 @@ import (
 	"time"
 )
 
-const defaultMasterKeyFile = "/run/secrets/athena/master.keys"
+const (
+	defaultMasterKeyFile = "/run/secrets/athena/master.keys"
+	maxRetentionDays     = 36500
+)
 
 // Config holds the runtime configuration.
 type Config struct {
@@ -85,6 +88,10 @@ func Load(getenv func(string) string) (Config, error) {
 		days, err = strconv.Atoi(v)
 		if err != nil || days < 1 {
 			return Config{}, fmt.Errorf("config: ATHENA_AUDIT_RETENTION_DAYS: %q is not a positive integer", v)
+		}
+		// Larger values overflow time.Duration and would prune everything.
+		if days > maxRetentionDays {
+			return Config{}, fmt.Errorf("config: ATHENA_AUDIT_RETENTION_DAYS: %d exceeds the maximum of %d (100 years)", days, maxRetentionDays)
 		}
 	}
 	c.AuditRetention = time.Duration(days) * 24 * time.Hour
