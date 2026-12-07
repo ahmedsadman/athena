@@ -7,6 +7,7 @@ import (
 	"crypto/hkdf"
 	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"testing"
@@ -222,5 +223,22 @@ func TestBadKeyLengths(t *testing.T) {
 	ct, n, _ := seal(k.kek, make([]byte, 16), dekAAD(1))
 	if _, err := k.UnwrapDEK(1, ct, n); !errors.Is(err, ErrDecrypt) {
 		t.Fatalf("got %v", err)
+	}
+}
+
+func TestRandomTokenAndSHA256Hex(t *testing.T) {
+	for _, n := range []int{16, 32} {
+		tok := RandomToken(n)
+		raw, err := base64.RawURLEncoding.DecodeString(tok)
+		if err != nil || len(raw) != n {
+			t.Fatalf("RandomToken(%d) = %q (%d bytes, %v)", n, tok, len(raw), err)
+		}
+	}
+	if RandomToken(32) == RandomToken(32) {
+		t.Fatal("RandomToken repeated")
+	}
+	const want = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+	if got := SHA256Hex("abc"); got != want {
+		t.Fatalf("SHA256Hex = %s", got)
 	}
 }

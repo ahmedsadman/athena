@@ -5,6 +5,9 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 )
@@ -19,6 +22,17 @@ func RandomBytes(n int) []byte {
 		panic("crypto: system random source failed: " + err.Error())
 	}
 	return b
+}
+
+// RandomToken returns nBytes random bytes as unpadded base64url text.
+func RandomToken(nBytes int) string {
+	return base64.RawURLEncoding.EncodeToString(RandomBytes(nBytes))
+}
+
+// SHA256Hex returns the lower-case hex SHA-256 of s.
+func SHA256Hex(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
 }
 
 // NewDEK returns a fresh 256-bit data-encryption key.
