@@ -234,7 +234,7 @@ func TestRandomTokenAndSHA256Hex(t *testing.T) {
 			t.Fatalf("RandomToken(%d) = %q (%d bytes, %v)", n, tok, len(raw), err)
 		}
 	}
-	if RandomToken(32) == RandomToken(32) {
+	if a, b := RandomToken(32), RandomToken(32); a == b {
 		t.Fatal("RandomToken repeated")
 	}
 	const want = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
