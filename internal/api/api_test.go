@@ -1,8 +1,10 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -313,5 +315,43 @@ func TestHeadNotAuditedAs405(t *testing.T) {
 	var n int
 	if err := e.st.DB.QueryRow(`SELECT COUNT(*) FROM audit_log`).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("audit rows %d %v", n, err)
+	}
+}
+
+func captureLog(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var buf bytes.Buffer
+	prev, flags := log.Writer(), log.Flags()
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(prev); log.SetFlags(flags) })
+	return &buf
+}
+
+func TestServerErrorsAreLoggedWithoutSecrets(t *testing.T) {
+	cases := []struct {
+		name, drop, want string
+	}{
+		{"authenticate", "tokens", "api: authenticate token failed:"},
+		{"load secrets", "secrets", "api: load secrets failed:"},
+		{"audit", "audit_log", "api: audit secrets.read failed:"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e := setup(t, 10)
+			buf := captureLog(t)
+			if _, err := e.st.DB.Exec(`DROP TABLE ` + c.drop); err != nil {
+				t.Fatal(err)
+			}
+			if w := e.get("/api/secrets", "Bearer "+e.prodTok); w.Code != 500 {
+				t.Fatalf("status %d", w.Code)
+			}
+			out := buf.String()
+			if !strings.Contains(out, c.want) {
+				t.Fatalf("log %q lacks %q", out, c.want)
+			}
+			if strings.Contains(out, e.prodTok) || strings.Contains(out, "abc def") {
+				t.Fatalf("log leaks secrets: %q", out)
+			}
+		})
 	}
 }

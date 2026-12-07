@@ -74,6 +74,7 @@ func (h *Handler) secrets(w http.ResponseWriter, r *http.Request) {
 	presented := bearer(r)
 	tok, reason, err := h.Tokens.Authenticate(ctx, presented, ip)
 	if err != nil {
+		log.Printf("api: authenticate token failed: %v", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
@@ -108,17 +109,20 @@ func (h *Handler) secrets(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if tok.EnvironmentID == nil {
+		log.Printf("api: token %d has no environment", tok.ID)
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
 
 	values, err := h.Vault.GetAll(ctx, *tok.EnvironmentID)
 	if err != nil {
+		log.Printf("api: load secrets failed: %v", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
 	project, env, err := h.Vault.EnvironmentPath(ctx, *tok.EnvironmentID)
 	if err != nil {
+		log.Printf("api: resolve environment failed: %v", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
@@ -134,6 +138,7 @@ func (h *Handler) secrets(w http.ResponseWriter, r *http.Request) {
 		body = dotenv.Marshal(values)
 	}
 	if err != nil {
+		log.Printf("api: encode %s failed: %v", format, err)
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
@@ -143,6 +148,7 @@ func (h *Handler) secrets(w http.ResponseWriter, r *http.Request) {
 		Project: project, Environment: env, IP: ipStr, UserAgent: r.UserAgent(),
 		Meta: map[string]any{"format": format},
 	}); err != nil {
+		log.Printf("api: audit %s failed: %v", audit.SecretsRead, err)
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
