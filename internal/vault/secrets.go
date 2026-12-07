@@ -42,6 +42,18 @@ func (v *Vault) ListSecrets(ctx context.Context, envID int64) ([]SecretMeta, err
 	return out, rows.Err()
 }
 
+// SecretMeta returns the metadata of one secret (no decryption).
+func (v *Vault) SecretMeta(ctx context.Context, envID int64, key string) (SecretMeta, error) {
+	m := SecretMeta{Key: key}
+	var u int64
+	err := v.st.DB.QueryRowContext(ctx, `SELECT updated_at FROM secrets WHERE environment_id=? AND key=?`, envID, key).Scan(&u)
+	if err != nil {
+		return SecretMeta{}, mapErr(err)
+	}
+	m.UpdatedAt = store.Time(u)
+	return m, nil
+}
+
 func (v *Vault) GetSecret(ctx context.Context, envID int64, key string) (string, error) {
 	var out string
 	err := v.st.WithTx(ctx, func(tx *sql.Tx) error {
@@ -124,6 +136,26 @@ func (v *Vault) PutSecret(ctx context.Context, envID int64, key, value string) (
 	return created, nil
 }
 
+// CreateSecret adds a new secret. An existing key is ErrConflict; unlike
+// PutSecret it never overwrites.
+func (v *Vault) CreateSecret(ctx context.Context, envID int64, key, value string) error {
+	value, err := checkSecret(key, value)
+	if err != nil {
+		return err
+	}
+	return v.st.WithTx(ctx, func(tx *sql.Tx) error {
+		dek, err := v.dekFor(ctx, tx, envID)
+		if err != nil {
+			return err
+		}
+		ct, nonce, err := crypto.SealValue(dek, envID, key, []byte(value))
+		if err != nil {
+			return err
+		}
+		return insertSealed(ctx, tx, envID, key, ct, nonce, v.ts())
+	})
+}
+
 // UpdateSecret renames oldKey to newKey and/or sets a new value. The value is
 // re-encrypted with newKey in the AAD and the version is bumped.
 func (v *Vault) UpdateSecret(ctx context.Context, envID int64, oldKey, newKey, value string) error {
@@ -179,11 +211,16 @@ func (v *Vault) upsertSealed(ctx context.Context, tx *sql.Tx, dek []byte, envID 
 	if n > 0 {
 		return false, nil
 	}
-	_, err = tx.ExecContext(ctx,
-		`INSERT INTO secrets(environment_id,key,value_ct,value_nonce,version,created_at,updated_at) VALUES(?,?,?,?,1,?,?)`,
-		envID, key, ct, nonce, now, now)
-	if err != nil {
-		return false, mapErr(err)
+	if err := insertSealed(ctx, tx, envID, key, ct, nonce, now); err != nil {
+		return false, err
 	}
 	return true, nil
+}
+
+// insertSealed inserts an already sealed value as version 1.
+func insertSealed(ctx context.Context, tx *sql.Tx, envID int64, key string, ct, nonce []byte, now int64) error {
+	_, err := tx.ExecContext(ctx,
+		`INSERT INTO secrets(environment_id,key,value_ct,value_nonce,version,created_at,updated_at) VALUES(?,?,?,?,1,?,?)`,
+		envID, key, ct, nonce, now, now)
+	return mapErr(err)
 }
