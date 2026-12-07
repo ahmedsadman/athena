@@ -42,9 +42,15 @@ Implementation notes that differ from a naive reading of the above:
 
 ## Deploy with Kamal
 
-CI builds the image, pushes it to GHCR as `ghcr.io/<owner>/athena:<full commit sha>`, and
-then runs `kamal deploy --skip-push --version=<sha>` from GitHub Actions. You can also run Kamal
-from your own machine with the same environment variables.
+Two GitHub Actions workflows share one test suite (`.github/workflows/test.yml`):
+
+- `ci.yml` runs on pull requests: tests and linters only. Nothing is built or deployed.
+- `deploy.yml` runs on every push to `main`, and can be started by hand (Actions, deploy,
+  "Run workflow"). It runs the tests, then builds and pushes the image to GHCR as
+  `ghcr.io/<owner>/athena:<full commit sha>`, then runs `kamal deploy --skip-push --version=<sha>`.
+  Only runs on `main` deploy. A `v*` tag runs tests and pushes a `vX.Y.Z` image without deploying.
+
+You can also run Kamal from your own machine with the same environment variables.
 
 ### 1. Prepare the host
 
@@ -93,7 +99,7 @@ export KAMAL_REGISTRY_PASSWORD=<ghcr-token-with-read:packages>
 ```
 
 
-Push to `main`. The workflow runs tests and linters, pushes the image, and deploys. Then set the
+Push to `main` (or run the deploy workflow by hand). It runs tests and linters, pushes the image, and deploys. Then set the
 admin password inside the running app's image (prompts twice, no echo):
 
 ```bash
@@ -258,7 +264,7 @@ On first start with an empty database the keyring must contain exactly one key.
 
 The CI pipeline can deploy code that reads every secret, so protect the path to it:
 
-- Protect `main`: require pull requests and passing checks (`test`, `image`), block force pushes.
+- Protect `main`: require pull requests and the passing `test / test` check from `ci.yml`, block force pushes.
 - In Settings, Environments, create `production`: restrict deployment branches to `main` and, if
   others can push, add required reviewers. Put `SSH_PRIVATE_KEY` and `SSH_KNOWN_HOSTS` in this
   environment's secrets so that only the deploy job can read them.
