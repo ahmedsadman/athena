@@ -94,22 +94,32 @@ func (s *server) loginPage(w http.ResponseWriter, r *http.Request) {
 	s.renderLogin(w, r, http.StatusOK, "")
 }
 
-func (s *server) loginSubmit(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	ipStr := s.ipString(r)
-	key := ipStr
-	if key == "" {
-		key = "invalid"
+// limiterKey is the login limiter key of the request: the client IP, or
+// "invalid" when it cannot be determined.
+func (s *server) limiterKey(r *http.Request) string {
+	if ip := s.ipString(r); ip != "" {
+		return ip
 	}
+	return "invalid"
+}
+
+// guarded runs verify, a credential check, under the login limiter: refused
+// with 429 while the client IP is locked or another attempt is in flight,
+// delayed by the global throttle, and on ErrInvalidCredentials counted as a
+// login failure (401) and audited as login.failed (plus login.locked when it
+// locks the key) with actor and detail. It never resets the limiter; the
+// caller decides (only login does). status is 0 on success; err is set only
+// for unexpected failures, including the client going away while throttled.
+func (s *server) guarded(r *http.Request, actor, detail string, verify func() error) (status int, msg string, err error) {
+	ctx := r.Context()
+	key := s.limiterKey(r)
 	if s.loginLimiter.Locked(key) {
-		s.renderLogin(w, r, http.StatusTooManyRequests, msgLocked)
-		return
+		return http.StatusTooManyRequests, msgLocked, nil
 	}
 	// One attempt in flight per key: otherwise a burst of parallel guesses
 	// would all pass the Locked check before any failure is recorded.
 	if !s.loginBusy.acquire(key) {
-		s.renderLogin(w, r, http.StatusTooManyRequests, msgBusy)
-		return
+		return http.StatusTooManyRequests, msgBusy, nil
 	}
 	defer s.loginBusy.release(key)
 	if d := s.throttle.Delay(); d > 0 {
@@ -118,40 +128,53 @@ func (s *server) loginSubmit(w http.ResponseWriter, r *http.Request) {
 		case <-t.C:
 		case <-ctx.Done():
 			t.Stop()
-			return
+			return 0, "", ctx.Err()
 		}
 	}
 	// Re-check right before verifying: the key may have locked meanwhile.
 	if s.loginLimiter.Locked(key) {
-		s.renderLogin(w, r, http.StatusTooManyRequests, msgLocked)
-		return
+		return http.StatusTooManyRequests, msgLocked, nil
 	}
+	err = verify()
+	switch {
+	case errors.Is(err, auth.ErrInvalidCredentials):
+		lockedNow := s.loginLimiter.Fail(key)
+		s.throttle.Fail()
+		s.audit(r, audit.Entry{Event: audit.LoginFailed, ActorType: actor, Detail: detail})
+		if lockedNow {
+			s.audit(r, audit.Entry{Event: audit.LoginLocked, ActorType: actor})
+		}
+		return http.StatusUnauthorized, msgInvalidCredentials, nil
+	case err != nil:
+		return 0, "", err
+	}
+	return 0, "", nil
+}
 
-	res, err := s.app.Admin.Authenticate(ctx, r.PostFormValue("password"), r.PostFormValue("code"))
+func (s *server) loginSubmit(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	ipStr := s.ipString(r)
+	var res auth.AuthResult
+	status, msg, err := s.guarded(r, audit.ActorAnonymous, "", func() error {
+		var err error
+		res, err = s.app.Admin.Authenticate(ctx, r.PostFormValue("password"), r.PostFormValue("code"))
+		return err
+	})
 	switch {
 	case errors.Is(err, auth.ErrNotSetUp):
 		s.renderLogin(w, r, http.StatusServiceUnavailable, "")
 		return
-	case errors.Is(err, auth.ErrInvalidCredentials):
-		lockedNow := s.loginLimiter.Fail(key)
-		s.throttle.Fail()
-		anon := audit.Entry{ActorType: audit.ActorAnonymous, IP: ipStr}
-		e := anon
-		e.Event = audit.LoginFailed
-		s.audit(r, e)
-		if lockedNow {
-			e = anon
-			e.Event = audit.LoginLocked
-			s.audit(r, e)
-		}
-		s.renderLogin(w, r, http.StatusUnauthorized, msgInvalidCredentials)
-		return
+	case err != nil && ctx.Err() != nil:
+		return // the client went away (e.g. while throttled)
 	case err != nil:
 		serverError(w, "authenticate", err)
 		return
+	case status != 0:
+		s.renderLogin(w, r, status, msg)
+		return
 	}
 
-	s.loginLimiter.Reset(key)
+	s.loginLimiter.Reset(s.limiterKey(r))
 	// Drop any session the browser still holds; every login gets a new ID.
 	if old, ok := s.currentSession(r); ok {
 		if err := s.app.Sessions.Delete(ctx, old.IDHash); err != nil {
