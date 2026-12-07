@@ -24,28 +24,48 @@
   }
 
   // Fetch the value with a CSRF-protected POST (the server audits it).
+  // HX-Request makes an expired session answer 401 + HX-Redirect instead of a
+  // redirect to the login page, whose HTML must never reach the clipboard.
   function fetchValue(url) {
     return fetch(url, {
       method: "POST",
       credentials: "same-origin",
-      headers: { "X-CSRF-Token": csrfToken() }
+      redirect: "manual",
+      headers: { "X-CSRF-Token": csrfToken(), "HX-Request": "true" }
     }).then(function (r) {
-      if (!r.ok) throw new Error("HTTP " + r.status);
+      var ct = r.headers.get("Content-Type") || "";
+      if (r.status === 401 || r.headers.get("HX-Redirect")) {
+        var e = new Error("unauthenticated");
+        e.login = r.headers.get("HX-Redirect") || "/login";
+        throw e;
+      }
+      if (!r.ok || r.redirected || r.type === "opaqueredirect" || ct.indexOf("text/plain") !== 0) {
+        throw new Error("HTTP " + r.status);
+      }
       return r.text();
     });
   }
 
   function copy(btn) {
     var url = btn.getAttribute("data-copy-url");
+    var login = "";
+    // Remember an auth failure: clipboard.write reports its own error when
+    // the blob promise rejects, so the fetch error would otherwise be lost.
+    function value() {
+      return fetchValue(url).catch(function (err) {
+        if (err && err.login) login = err.login;
+        throw err;
+      });
+    }
     var done;
     if (window.ClipboardItem && navigator.clipboard && navigator.clipboard.write) {
       // Passing a promise keeps the user activation for the async fetch (Safari).
-      var blob = fetchValue(url).then(function (t) {
+      var blob = value().then(function (t) {
         return new Blob([t], { type: "text/plain" });
       });
       done = navigator.clipboard.write([new ClipboardItem({ "text/plain": blob })]);
     } else if (navigator.clipboard) {
-      done = fetchValue(url).then(function (t) {
+      done = value().then(function (t) {
         return navigator.clipboard.writeText(t);
       });
     } else {
@@ -53,7 +73,10 @@
     }
     done.then(
       function () { flash(btn, "Copied"); },
-      function () { flash(btn, "Copy failed"); }
+      function () {
+        flash(btn, "Copy failed");
+        if (login) window.location.assign(login);
+      }
     );
   }
 
