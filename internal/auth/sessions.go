@@ -2,14 +2,11 @@ package auth
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/base64"
-	"encoding/hex"
 	"errors"
 	"time"
 
+	"athena/internal/crypto"
 	"athena/internal/store"
 )
 
@@ -37,35 +34,20 @@ func NewSessions(st *store.Store, idle, max time.Duration) *Sessions {
 	return &Sessions{st: st, idle: idle, max: max, now: time.Now}
 }
 
-func randomToken() (string, error) {
-	b := make([]byte, 32)
-	if _, err := rand.Read(b); err != nil {
-		return "", err
-	}
-	return base64.RawURLEncoding.EncodeToString(b), nil
-}
+// sessionTokenBytes is the entropy of the cookie and the CSRF token.
+const sessionTokenBytes = 32
 
-func hashCookie(cookie string) string {
-	sum := sha256.Sum256([]byte(cookie))
-	return hex.EncodeToString(sum[:])
-}
+func hashCookie(cookie string) string { return crypto.SHA256Hex(cookie) }
 
 // Create starts a session and returns the cookie value to hand to the client.
 func (s *Sessions) Create(ctx context.Context, ip, userAgent string) (string, Session, error) {
-	cookie, err := randomToken()
-	if err != nil {
-		return "", Session{}, err
-	}
-	csrf, err := randomToken()
-	if err != nil {
-		return "", Session{}, err
-	}
+	cookie, csrf := crypto.RandomToken(sessionTokenBytes), crypto.RandomToken(sessionTokenBytes)
 	now := s.now().Truncate(time.Second)
 	sess := Session{
 		IDHash: hashCookie(cookie), CSRFToken: csrf, IP: ip, UserAgent: userAgent,
 		CreatedAt: now, LastSeenAt: now, ExpiresAt: now.Add(s.max),
 	}
-	_, err = s.st.DB.ExecContext(ctx,
+	_, err := s.st.DB.ExecContext(ctx,
 		`INSERT INTO sessions(id_hash, csrf_token, created_at, last_seen_at, expires_at, ip, user_agent)
 		 VALUES(?,?,?,?,?,?,?)`,
 		sess.IDHash, sess.CSRFToken, now.Unix(), now.Unix(), sess.ExpiresAt.Unix(), ip, userAgent)

@@ -2,10 +2,10 @@ package auth
 
 import (
 	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
 	"math/big"
 	"strings"
+
+	"athena/internal/crypto"
 )
 
 const (
@@ -42,6 +42,5 @@ func GenerateRecoveryCodes() ([]string, error) {
 func HashRecoveryCode(code string) string {
 	code = strings.ToLower(code)
 	code = strings.NewReplacer("-", "", " ", "").Replace(code)
-	sum := sha256.Sum256([]byte(code))
-	return hex.EncodeToString(sum[:])
+	return crypto.SHA256Hex(code)
 }

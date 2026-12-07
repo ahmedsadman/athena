@@ -1,10 +1,10 @@
 package web
 
 import (
-	"crypto/rand"
-	"encoding/base64"
 	"sync"
 	"time"
+
+	"athena/internal/crypto"
 )
 
 const (
@@ -45,11 +45,7 @@ func (p *pendingStore[T]) sweep() {
 
 // Put stores v for owner and returns its id.
 func (p *pendingStore[T]) Put(owner string, v T) string {
-	b := make([]byte, 16)
-	if _, err := rand.Read(b); err != nil {
-		panic("web: crypto/rand failed: " + err.Error())
-	}
-	id := base64.RawURLEncoding.EncodeToString(b)
+	id := crypto.RandomToken(16)
 
 	p.mu.Lock()
 	defer p.mu.Unlock()

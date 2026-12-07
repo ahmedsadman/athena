@@ -2,13 +2,12 @@ package tokens
 
 import (
 	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
 	"math/big"
 	"net/netip"
 	"strings"
 	"time"
 
+	"athena/internal/crypto"
 	"athena/internal/validate"
 )
 
@@ -49,10 +48,7 @@ func WellFormed(s string) bool {
 	return true
 }
 
-func hashToken(plaintext string) string {
-	h := sha256.Sum256([]byte(plaintext))
-	return hex.EncodeToString(h[:])
-}
+func hashToken(plaintext string) string { return crypto.SHA256Hex(plaintext) }
 
 // DisplayPrefix returns the non-secret leading part of a token ("ath_" + 8 chars).
 func DisplayPrefix(plaintext string) string {
