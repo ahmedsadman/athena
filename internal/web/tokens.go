@@ -183,8 +183,7 @@ func (s *server) createToken(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		// The form targets #main on success; errors belong in the dialog.
-		w.Header().Set("HX-Retarget", "#dialog")
-		w.Header().Set("HX-Reswap", "innerHTML")
+		retarget(w, r, "#dialog", "innerHTML")
 		s.renderFragment(w, r, http.StatusUnprocessableEntity, "dialog_new_token", d)
 	}
 	if d.Expiry == "" {

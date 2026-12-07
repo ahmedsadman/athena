@@ -174,8 +174,7 @@ func (s *server) secretCreate(w http.ResponseWriter, r *http.Request) {
 		// Echoing value is fine: it is the caller's own just-submitted input in
 		// the no-store response to a CSRF-protected POST, not a stored-value read.
 		// The error row replaces the new-secret row, not the whole table.
-		w.Header().Set("HX-Retarget", "#secret-new")
-		w.Header().Set("HX-Reswap", "outerHTML")
+		retarget(w, r, "#secret-new", "outerHTML")
 		s.renderFragment(w, r, http.StatusUnprocessableEntity, "secret_edit_row_frag",
 			secretRow{Base: envPath(p.Name, env.Name), New: true, Name: key, Value: value, Error: msg})
 	}
