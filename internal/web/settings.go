@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"time"
 
 	"athena/internal/audit"
 	"athena/internal/auth"
@@ -189,55 +188,17 @@ func (s *server) settingsGet(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// guarded runs verify, a credential check, under the login limiter: refused
-// with 429 while the client IP is locked or another attempt is in flight,
-// delayed by the global throttle, and on ErrInvalidCredentials counted as a
-// login failure (401). Success does not reset the limiter; only login does.
-// status is 0 on success; err is set only for unexpected failures.
-func (s *server) guarded(r *http.Request, verify func() error) (status int, msg string, err error) {
-	ctx := r.Context()
-	key := s.ipString(r)
-	if key == "" {
-		key = "invalid"
-	}
-	if s.loginLimiter.Locked(key) {
-		return http.StatusTooManyRequests, msgLocked, nil
-	}
-	if !s.loginBusy.acquire(key) {
-		return http.StatusTooManyRequests, msgBusy, nil
-	}
-	defer s.loginBusy.release(key)
-	if d := s.throttle.Delay(); d > 0 {
-		t := time.NewTimer(d)
-		select {
-		case <-t.C:
-		case <-ctx.Done():
-			t.Stop()
-			return 0, "", ctx.Err()
-		}
-	}
-	if s.loginLimiter.Locked(key) {
-		return http.StatusTooManyRequests, msgLocked, nil
-	}
-	err = verify()
-	switch {
-	case errors.Is(err, auth.ErrInvalidCredentials):
-		lockedNow := s.loginLimiter.Fail(key)
-		s.throttle.Fail()
-		s.audit(r, audit.Entry{Event: audit.LoginFailed, Detail: "settings re-authentication"})
-		if lockedNow {
-			s.audit(r, audit.Entry{Event: audit.LoginLocked})
-		}
-		return http.StatusUnauthorized, msgInvalidCredentials, nil
-	case err != nil:
-		return 0, "", err
-	}
-	return 0, "", nil
+// reauthDetail marks settings re-authentication failures in the audit log.
+const reauthDetail = "settings re-authentication"
+
+// settingsGuarded is guarded for an action of the logged-in admin.
+func (s *server) settingsGuarded(r *http.Request, verify func() error) (int, string, error) {
+	return s.guarded(r, audit.ActorAdmin, reauthDetail, verify)
 }
 
 // reauth verifies the password and, when enabled, the second factor.
 func (s *server) reauth(r *http.Request) (int, string, error) {
-	return s.guarded(r, func() error {
+	return s.settingsGuarded(r, func() error {
 		res, err := s.app.Admin.Authenticate(r.Context(), r.PostFormValue("password"), r.PostFormValue("code"))
 		if err == nil && res.UsedRecoveryCode {
 			s.audit(r, audit.Entry{Event: audit.RecoveryCodeUsed})
@@ -257,7 +218,7 @@ func (s *server) settingsPassword(w http.ResponseWriter, r *http.Request) {
 		status, msg = http.StatusUnprocessableEntity, ve.Msg
 	} else {
 		var err error
-		status, msg, err = s.guarded(r, func() error {
+		status, msg, err = s.settingsGuarded(r, func() error {
 			return s.app.Admin.ChangePassword(ctx, current, next, sessionFrom(r).IDHash)
 		})
 		if err != nil {
