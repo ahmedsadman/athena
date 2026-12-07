@@ -111,3 +111,37 @@ func TestAuditRequiresSession(t *testing.T) {
 		t.Error("anonymous reached /audit")
 	}
 }
+
+func TestAuditShowsMeta(t *testing.T) {
+	e := newTestEnv(t)
+	c := e.login(t)
+	seedAudit(t, e, audit.Entry{ActorType: audit.ActorAnonymous, Event: audit.TokenRejected, Detail: "ath_abcdefgh",
+		Meta: map[string]any{"reason": "expired"}})
+	seedAudit(t, e, audit.Entry{Event: audit.EnvImported, Project: "p", Environment: "dev",
+		Meta: map[string]any{"keys": []string{"B", "A"}, "added": 2, "note": "<b>x</b>", "long": strings.Repeat("y", 300)}})
+	_, body := e.get(t, c, "/audit")
+	for _, want := range []string{"reason=expired", "added=2", "keys=B, A", "note=&lt;b&gt;x&lt;/b&gt;", "…"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	if strings.Contains(body, "<b>x</b>") {
+		t.Error("meta not escaped")
+	}
+	if strings.Contains(body, strings.Repeat("y", 300)) {
+		t.Error("long meta value not truncated")
+	}
+	// Keys are sorted: added before keys before long before note.
+	if i, j := strings.Index(body, "added=2"), strings.Index(body, "note="); i < 0 || j < i {
+		t.Error("meta keys not sorted")
+	}
+}
+
+func TestAuditShowsTokenCreatedName(t *testing.T) {
+	e, c := secretsEnv(t)
+	createToken(t, e, c, "gh-deploy")
+	_, body := e.get(t, c, "/audit")
+	if !strings.Contains(body, "name=gh-deploy") {
+		t.Fatalf("token.created name not shown: %q", body)
+	}
+}
