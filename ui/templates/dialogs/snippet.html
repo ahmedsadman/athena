@@ -2,20 +2,14 @@
 <div class="scrim"><div class="dialog dialog-wide">
   {{- with .Data}}
   <h2 class="title">Use {{.Name}}</h2>
-  {{- $id := .ID}}{{$tab := .Tab}}
+  {{- $id := .ID}}{{$tab := .Current.Key}}
   <div class="tabs">
     {{- range .Tabs}}
-    <a class="tab" href="/tokens/{{$id}}/snippet?tab={{.}}" hx-get="/tokens/{{$id}}/snippet?tab={{.}}" hx-target="#dialog"{{if eq . $tab}} aria-current="page"{{end}}>{{if eq . "github"}}GitHub Actions{{else if eq . "compose"}}docker compose{{else}}curl{{end}}</a>
+    <a class="tab" href="/tokens/{{$id}}/snippet?tab={{.Key}}" hx-get="/tokens/{{$id}}/snippet?tab={{.Key}}" hx-target="#dialog"{{if eq .Key $tab}} aria-current="page"{{end}}>{{.Label}}</a>
     {{- end}}
   </div>
-  <pre class="code"><code>{{.Snippet}}</code></pre>
-  {{- if eq .Tab "github"}}
-  <p class="hint">One-time setup: add the token as a repository secret under <b>Settings → Secrets → Actions → ATHENA_TOKEN</b>. The snippet reads it as <code>$ATHENA_TOKEN</code>; the real token is never shown here.</p>
-  {{- else if eq .Tab "compose"}}
-  <p class="hint">The compose file must consume the variables: use <code>env_file: .env</code> or <code>${KEY}</code> interpolation. Export your token as <code>ATHENA_TOKEN</code> first.</p>
-  {{- else}}
-  <p class="hint">Export your token as <code>ATHENA_TOKEN</code> first. The real token is never shown here.</p>
-  {{- end}}
+  <pre class="code"><code>{{.Current.Body}}</code></pre>
+  <p class="hint">{{.Current.Hint}}</p>
   <div class="form-actions">
     <button type="button" class="btn" data-close-dialog>Close</button>
   </div>
