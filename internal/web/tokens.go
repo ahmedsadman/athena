@@ -49,9 +49,8 @@ type newTokenDialog struct {
 type snippetDialog struct {
 	ID      int64
 	Name    string
-	Tab     string
-	Tabs    []string
-	Snippet string
+	Tabs    []snippet
+	Current snippet // the selected tab
 }
 
 func (s *server) tokenRows(r *http.Request) ([]tokenRow, error) {
@@ -238,13 +237,14 @@ func (s *server) snippetDialog(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	tab := r.URL.Query().Get("tab")
-	all := snippets(s.app.Cfg.BaseURL.String())
-	if _, ok := all[tab]; !ok {
-		tab = "github"
+	d := snippetDialog{ID: t.ID, Name: t.Name, Tabs: snippetList(s.app.Cfg.BaseURL.String())}
+	d.Current = d.Tabs[0] // unknown or missing ?tab=
+	for _, sn := range d.Tabs {
+		if sn.Key == r.URL.Query().Get("tab") {
+			d.Current = sn
+		}
 	}
-	s.renderFragment(w, r, http.StatusOK, "dialog_snippet", snippetDialog{
-		ID: t.ID, Name: t.Name, Tab: tab, Tabs: []string{"github", "compose", "curl"}, Snippet: all[tab]})
+	s.renderFragment(w, r, http.StatusOK, "dialog_snippet", d)
 }
 
 func tokenAudit(t tokens.Token, event string) audit.Entry {
