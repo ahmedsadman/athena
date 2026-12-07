@@ -24,12 +24,10 @@ type projectPage struct {
 	Adding  bool               // secrets table fragment opens with a new-secret row
 }
 
-type newProjectDialog struct {
-	Name, Envs, Error string
-}
-
+// nameDialog is the data of the new-project and new-environment dialogs.
+// Envs (the comma list of environments) is used by new-project only.
 type nameDialog struct {
-	Action, Name, Error string
+	Action, Name, Envs, Error string
 }
 
 type renameDialog struct {
@@ -140,20 +138,24 @@ func (s *server) home(w http.ResponseWriter, r *http.Request) {
 		s.renderPage(w, r, http.StatusOK, "empty", nil, []vault.Project{})
 		return
 	}
-	s.redirectToFirstEnv(w, r, projects[0])
+	if p := projects[0]; !s.redirectToFirstEnv(w, r, p) {
+		http.Redirect(w, r, projectPath(p.Name), http.StatusSeeOther)
+	}
 }
 
-func (s *server) redirectToFirstEnv(w http.ResponseWriter, r *http.Request, p vault.Project) {
+// redirectToFirstEnv sends the browser to p's first environment. It returns
+// false, having written nothing, when p has no environments.
+func (s *server) redirectToFirstEnv(w http.ResponseWriter, r *http.Request, p vault.Project) bool {
 	envs, err := s.app.Vault.ListEnvironments(r.Context(), p.ID)
 	if err != nil {
 		serverError(w, "list environments", err)
-		return
+		return true
 	}
 	if len(envs) == 0 {
-		http.Redirect(w, r, projectPath(p.Name), http.StatusSeeOther)
-		return
+		return false
 	}
 	http.Redirect(w, r, envPath(p.Name, envs[0].Name), http.StatusSeeOther)
+	return true
 }
 
 func (s *server) projectPage(w http.ResponseWriter, r *http.Request) {
@@ -161,16 +163,9 @@ func (s *server) projectPage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	envs, err := s.app.Vault.ListEnvironments(r.Context(), p.ID)
-	if err != nil {
-		serverError(w, "list environments", err)
-		return
+	if !s.redirectToFirstEnv(w, r, p) {
+		s.render(w, r, http.StatusOK, "project", projectPage{Project: p})
 	}
-	if len(envs) > 0 {
-		http.Redirect(w, r, envPath(p.Name, envs[0].Name), http.StatusSeeOther)
-		return
-	}
-	s.render(w, r, http.StatusOK, "project", projectPage{Project: p})
 }
 
 func (s *server) envPage(w http.ResponseWriter, r *http.Request) {
@@ -194,8 +189,18 @@ func (s *server) envPage(w http.ResponseWriter, r *http.Request) {
 
 // ---- dialogs ----
 
+func projectRename(p vault.Project, value, msg string) renameDialog {
+	return renameDialog{Title: fmt.Sprintf("Rename project %q", p.Name), Action: projectPath(p.Name) + "/rename",
+		Value: value, Error: msg}
+}
+
+func envRename(p vault.Project, env vault.Environment, value, msg string) renameDialog {
+	return renameDialog{Title: fmt.Sprintf("Rename environment %q", env.Name), Action: envPath(p.Name, env.Name) + "/rename",
+		Value: value, Error: msg}
+}
+
 func (s *server) newProjectDialog(w http.ResponseWriter, r *http.Request) {
-	s.renderFragment(w, r, http.StatusOK, "dialog_new_project", newProjectDialog{Envs: "dev, staging, prod"})
+	s.renderFragment(w, r, http.StatusOK, "dialog_new_project", nameDialog{Envs: "dev, staging, prod"})
 }
 
 func (s *server) newEnvDialog(w http.ResponseWriter, r *http.Request) {
@@ -211,8 +216,7 @@ func (s *server) renameProjectDialog(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	s.renderFragment(w, r, http.StatusOK, "dialog_rename", renameDialog{
-		Title: fmt.Sprintf("Rename project %q", p.Name), Action: projectPath(p.Name) + "/rename", Value: p.Name})
+	s.renderFragment(w, r, http.StatusOK, "dialog_rename", projectRename(p, p.Name, ""))
 }
 
 func (s *server) renameEnvDialog(w http.ResponseWriter, r *http.Request) {
@@ -220,8 +224,7 @@ func (s *server) renameEnvDialog(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	s.renderFragment(w, r, http.StatusOK, "dialog_rename", renameDialog{
-		Title: fmt.Sprintf("Rename environment %q", env.Name), Action: envPath(p.Name, env.Name) + "/rename", Value: env.Name})
+	s.renderFragment(w, r, http.StatusOK, "dialog_rename", envRename(p, env, env.Name, ""))
 }
 
 func (s *server) projectDeleteDialog(w http.ResponseWriter, r *http.Request) {
@@ -268,7 +271,7 @@ func (s *server) renderEnvDelete(w http.ResponseWriter, r *http.Request, status 
 func (s *server) createProject(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimSpace(r.PostFormValue("name"))
 	envsRaw := r.PostFormValue("environments")
-	d := newProjectDialog{Name: name, Envs: envsRaw}
+	d := nameDialog{Name: name, Envs: envsRaw}
 	fail := func(msg string) {
 		d.Error = msg
 		s.renderFragment(w, r, http.StatusUnprocessableEntity, "dialog_new_project", d)
@@ -308,8 +311,7 @@ func (s *server) renameProject(w http.ResponseWriter, r *http.Request) {
 			serverError(w, "rename project", err)
 			return
 		}
-		s.renderFragment(w, r, http.StatusUnprocessableEntity, "dialog_rename", renameDialog{
-			Title: fmt.Sprintf("Rename project %q", p.Name), Action: projectPath(p.Name) + "/rename", Value: newName, Error: msg})
+		s.renderFragment(w, r, http.StatusUnprocessableEntity, "dialog_rename", projectRename(p, newName, msg))
 		return
 	}
 	s.audit(r, audit.Entry{Event: audit.ProjectRenamed, Project: newName, Meta: map[string]any{"old": p.Name, "new": newName}})
@@ -372,8 +374,7 @@ func (s *server) renameEnv(w http.ResponseWriter, r *http.Request) {
 			serverError(w, "rename environment", err)
 			return
 		}
-		s.renderFragment(w, r, http.StatusUnprocessableEntity, "dialog_rename", renameDialog{
-			Title: fmt.Sprintf("Rename environment %q", env.Name), Action: envPath(p.Name, env.Name) + "/rename", Value: newName, Error: msg})
+		s.renderFragment(w, r, http.StatusUnprocessableEntity, "dialog_rename", envRename(p, env, newName, msg))
 		return
 	}
 	s.audit(r, audit.Entry{Event: audit.EnvironmentRenamed, Project: p.Name, Environment: newName,
