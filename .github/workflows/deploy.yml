@@ -55,7 +55,7 @@ jobs:
 
   deploy:
     needs: image
-    if: github.ref == 'refs/heads/main' && vars.ATHENA_DEPLOY_HOST != ''
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: production
     concurrency:
@@ -64,27 +64,44 @@ jobs:
     permissions:
       contents: read
       packages: read
+    # Each setting may be a secret (masked in logs) or a variable; the secret wins.
     env:
-      ATHENA_DEPLOY_HOST: ${{ vars.ATHENA_DEPLOY_HOST }}
-      ATHENA_DOMAIN: ${{ vars.ATHENA_DOMAIN }}
-      ATHENA_DEPLOY_USER: ${{ vars.ATHENA_DEPLOY_USER }}
-      ATHENA_TRUSTED_PROXIES: ${{ vars.ATHENA_TRUSTED_PROXIES }}
+      ATHENA_DEPLOY_HOST: ${{ secrets.ATHENA_DEPLOY_HOST || vars.ATHENA_DEPLOY_HOST }}
+      ATHENA_DOMAIN: ${{ secrets.ATHENA_DOMAIN || vars.ATHENA_DOMAIN }}
+      ATHENA_DEPLOY_USER: ${{ secrets.ATHENA_DEPLOY_USER || vars.ATHENA_DEPLOY_USER }}
+      ATHENA_TRUSTED_PROXIES: ${{ secrets.ATHENA_TRUSTED_PROXIES || vars.ATHENA_TRUSTED_PROXIES }}
       KAMAL_REGISTRY_USERNAME: ${{ github.actor }}
       KAMAL_REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
     steps:
+      # A job-level `if` cannot read secrets, so the "is deployment configured?" check
+      # happens here; forks and unconfigured repos skip the remaining steps.
+      - name: Check deployment configuration
+        id: cfg
+        run: |
+          if [ -n "$ATHENA_DEPLOY_HOST" ] && [ -n "$ATHENA_DOMAIN" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Deployment not configured (set ATHENA_DEPLOY_HOST and ATHENA_DOMAIN as secrets or variables); skipping."
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@v5
+        if: steps.cfg.outputs.configured == 'true'
         with:
           persist-credentials: false
       # Third-party actions in the job holding the SSH key are pinned to commit SHAs.
       - uses: ruby/setup-ruby@7eaac3fe3108dfb746bef3a3c1a21344d57923c7 # v1.348.0
+        if: steps.cfg.outputs.configured == 'true'
         with:
           ruby-version: '3.3'
       - name: Install Kamal
+        if: steps.cfg.outputs.configured == 'true'
         run: gem install kamal -v '2.12.0'
       - uses: webfactory/ssh-agent@a6f90b1f127823b31d4d4a8d96047790581349bd # v0.9.1
+        if: steps.cfg.outputs.configured == 'true'
         with:
           ssh-private-key: ${{ secrets.SSH_PRIVATE_KEY }}
       - name: Trust the server host key
+        if: steps.cfg.outputs.configured == 'true'
         env:
           SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
         run: |
@@ -92,6 +109,7 @@ jobs:
           printf '%s\n' "$SSH_KNOWN_HOSTS" >> ~/.ssh/known_hosts
           chmod 600 ~/.ssh/known_hosts
       - name: Deploy
+        if: steps.cfg.outputs.configured == 'true'
         run: |
           export ATHENA_IMAGE="${GITHUB_REPOSITORY_OWNER,,}/athena"
           kamal deploy --skip-push --version="${{ github.sha }}"
