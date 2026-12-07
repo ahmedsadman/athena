@@ -27,26 +27,47 @@ func disable2FA(ctx context.Context, a *app.App) (bool, error) {
 	if err := a.Admin.ForceDisableTOTP(ctx); err != nil {
 		return false, err
 	}
-	return true, a.Audit.Log(ctx, nil, audit.Entry{ActorType: audit.ActorCLI, Event: audit.TOTPDisabled})
+	if err := a.Audit.Log(ctx, nil, audit.Entry{ActorType: audit.ActorCLI, Event: audit.TOTPDisabled}); err != nil {
+		return true, fmt.Errorf("two-factor authentication WAS disabled, but the audit write failed: %w", err)
+	}
+	return true, nil
 }
 
 // runBackup writes a consistent copy of the database to dest (mode 0600).
 // It refuses to overwrite an existing file.
 func runBackup(ctx context.Context, a *app.App, dest string) error {
-	if _, err := os.Lstat(dest); err == nil {
+	// Create the destination exclusively with 0600 first: this atomically
+	// refuses existing files and symlinks, and the data is never readable by
+	// others while it is written.
+	f, err := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	switch {
+	case errors.Is(err, os.ErrExist):
 		return fmt.Errorf("%s already exists; refusing to overwrite", dest)
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	if fi, err := os.Stat(filepath.Dir(dest)); err != nil || !fi.IsDir() {
+	case errors.Is(err, os.ErrNotExist):
 		return fmt.Errorf("destination directory %s does not exist", filepath.Dir(dest))
+	case err != nil:
+		return fmt.Errorf("create %s: %w", dest, err)
 	}
+	f.Close()
+	ok := false
+	defer func() {
+		if !ok {
+			os.Remove(dest)
+		}
+	}()
 	if _, err := a.Store.DB.ExecContext(ctx, "VACUUM INTO ?", dest); err != nil {
 		return fmt.Errorf("backup to %s: %w", dest, err)
 	}
 	if err := os.Chmod(dest, 0o600); err != nil {
 		return err
 	}
-	return a.Audit.Log(ctx, nil, audit.Entry{ActorType: audit.ActorCLI, Event: audit.BackupCreated,
-		Meta: map[string]any{"path": dest}})
+	if fi, serr := os.Stat(dest); serr != nil || fi.Mode().Perm() != 0o600 {
+		return fmt.Errorf("backup %s does not have mode 0600", dest)
+	}
+	ok = true // the backup is complete; keep it even if the audit write fails
+	if err := a.Audit.Log(ctx, nil, audit.Entry{ActorType: audit.ActorCLI, Event: audit.BackupCreated,
+		Meta: map[string]any{"path": dest}}); err != nil {
+		return fmt.Errorf("backup written to %s but audit write failed: %w", dest, err)
+	}
+	return nil
 }

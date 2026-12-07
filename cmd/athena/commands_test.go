@@ -64,8 +64,19 @@ func TestBackupCreatesReadableCopy(t *testing.T) {
 	if !found {
 		t.Fatalf("no backup.created audit: %+v", recs)
 	}
-	if err := runBackup(ctx, a, filepath.Join(t.TempDir(), "missing", "b.db")); err == nil {
+	missing := filepath.Join(t.TempDir(), "missing", "b.db")
+	if err := runBackup(ctx, a, missing); err == nil {
 		t.Fatal("missing dir accepted")
+	}
+	// Failure after the file was created leaves nothing behind.
+	failDest := filepath.Join(t.TempDir(), "f.db")
+	cctx, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := runBackup(cctx, a, failDest); err == nil {
+		t.Fatal("cancelled backup succeeded")
+	}
+	if _, err := os.Lstat(failDest); !os.IsNotExist(err) {
+		t.Fatalf("partial file left behind: %v", err)
 	}
 }
 

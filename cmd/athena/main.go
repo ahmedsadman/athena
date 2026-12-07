@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -115,14 +116,14 @@ func backupCmd(e env, dest string) error {
 }
 
 func serve(e env) error {
+	if err := disableCoreDumps(); err != nil {
+		log.Printf("warning: could not disable core dumps: %v", err)
+	}
 	a, err := openApp(e)
 	if err != nil {
 		return err
 	}
 	defer a.Close()
-	if err := disableCoreDumps(); err != nil {
-		log.Printf("warning: could not disable core dumps: %v", err)
-	}
 	h, err := web.NewFromApp(a)
 	if err != nil {
 		return err
@@ -137,6 +138,10 @@ func serve(e env) error {
 		MaxHeaderBytes:    1 << 16,
 	}
 
+	ln, err := net.Listen("tcp", srv.Addr)
+	if err != nil {
+		return err
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := a.Audit.Log(ctx, nil, audit.Entry{ActorType: audit.ActorCLI, Event: audit.ServerStarted,
@@ -157,7 +162,7 @@ func serve(e env) error {
 	}()
 
 	log.Printf("athena %s listening on %s (base URL %s)", version, a.Cfg.Listen, a.Cfg.BaseURL)
-	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+	if err := srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
 	return <-shutdownDone
