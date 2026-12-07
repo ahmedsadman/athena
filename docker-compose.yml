@@ -1,0 +1,42 @@
+services:
+  athena:
+    # Replace OWNER with the GitHub account that publishes the image,
+    # or comment this out and use `build: .` to build locally.
+    image: ghcr.io/OWNER/athena:latest
+    # build: .
+    restart: unless-stopped
+    environment:
+      ATHENA_BASE_URL: ${ATHENA_BASE_URL:?set ATHENA_BASE_URL, e.g. https://athena.example.com}
+      ATHENA_TRUSTED_PROXIES: ${ATHENA_TRUSTED_PROXIES:-}
+    volumes:
+      - ./data:/data
+      # The keyring is mounted as a directory bind mount rather than compose
+      # `secrets:` (a deliberate deviation from spec 12.3). Single-file secret
+      # mounts are not refreshed on edit, whereas a directory mount lets the
+      # server see keyring changes (key rotation) live.
+      # Put master.keys in ./keys (owned by uid 65532, mode 0600).
+      - ./keys:/run/secrets/athena:ro
+    ports:
+      - "127.0.0.1:8080:8080"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+
+  # Example TLS-terminating reverse proxy. Uncomment, set your domain, and set
+  # ATHENA_BASE_URL=https://athena.example.com and ATHENA_TRUSTED_PROXIES to the
+  # proxy's network range. You can then drop the athena `ports:` entry.
+  #
+  # caddy:
+  #   image: caddy:2
+  #   restart: unless-stopped
+  #   ports:
+  #     - "80:80"
+  #     - "443:443"
+  #   command: caddy reverse-proxy --from athena.example.com --to athena:8080
+  #   volumes:
+  #     - caddy_data:/data
+  #   depends_on: [athena]
+  #
+  # volumes:
+  #   caddy_data:
