@@ -124,12 +124,6 @@ func (s *Sessions) Delete(ctx context.Context, idHash string) error {
 	return err
 }
 
-// DeleteAllExcept removes every session except keepIDHash.
-func (s *Sessions) DeleteAllExcept(ctx context.Context, keepIDHash string) error {
-	_, err := s.st.DB.ExecContext(ctx, `DELETE FROM sessions WHERE id_hash <> ?`, keepIDHash)
-	return err
-}
-
 // PurgeExpired deletes sessions past their absolute or idle expiry.
 func (s *Sessions) PurgeExpired(ctx context.Context) (int64, error) {
 	now := s.now().Unix()

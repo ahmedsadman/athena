@@ -23,7 +23,6 @@ type tokenRow struct {
 	Created, LastUsed, Expires string
 	StatusClass, StatusText    string
 	Dim, CanRevoke, CanDelete  bool
-	Highlight                  bool
 }
 
 // revealedToken is the one-time banner. Plaintext lives only in the response
@@ -81,7 +80,6 @@ func (s *server) tokenRows(r *http.Request) ([]tokenRow, error) {
 		}
 		if st == tokens.StatusExpiring {
 			row.StatusText = fmt.Sprintf("expires in %dd", t.DaysLeft(now))
-			row.Highlight = true
 		}
 		rows = append(rows, row)
 	}

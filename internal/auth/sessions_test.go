@@ -104,11 +104,11 @@ func TestSessionListDeletePurge(t *testing.T) {
 	if err := e.sess.Delete(ctx, a.IDHash); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.sess.DeleteAllExcept(ctx, "nothing"); err != nil {
+	if err := e.sess.Delete(ctx, b.IDHash); err != nil {
 		t.Fatal(err)
 	}
 	if l, _ := e.sess.List(ctx); len(l) != 0 {
-		t.Fatal("DeleteAllExcept left rows")
+		t.Fatal("Delete left rows")
 	}
 	if _, _, err := e.sess.Create(ctx, "c", ""); err != nil {
 		t.Fatal(err)
