@@ -587,3 +587,71 @@ func TestKeyringEnvModeInstructions(t *testing.T) {
 		t.Errorf("file-mode controls in env mode: %q", body)
 	}
 }
+
+func TestKeyringReloadWithoutActiveKeyRefused(t *testing.T) {
+	e := newTestEnv(t)
+	c := e.login(t)
+	tok := keyringFixture(t, e)
+	ks, _ := e.app.Vault.KeyringStatus(ctx)
+	active := ks.Active
+	// The owner deletes the wrong line: only a new, unused key remains.
+	if err := os.WriteFile(e.app.Cfg.MasterKeyFile, []byte(crypto.GenerateMasterKey()+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	resp, body := e.post(t, c, "/settings/keyring/reload", nil)
+	want := "Keyring not reloaded: it does not contain the active key " + active.ShortID() + ". Put that key back in master.keys."
+	if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, want) {
+		t.Fatalf("status %d %q", resp.StatusCode, body)
+	}
+	if !strings.Contains(body, "Active key: <code>"+active.ShortID()+"</code>") {
+		t.Error("active key no longer shown")
+	}
+	rec := e.lastAudit(t)
+	if rec.Event != audit.KeyringReloaded || rec.Meta["ok"] != false || rec.Meta["keys"] != float64(1) {
+		t.Errorf("audit = %+v", rec)
+	}
+	if len(e.app.Ring.Keys()) != 1 || e.app.Ring.Keys()[0].Fingerprint() != active.Fingerprint() {
+		t.Error("in-memory keyring replaced")
+	}
+	if status, b := apiRead(t, e, tok); status != http.StatusOK || !strings.Contains(b, "postgres://kept-value") {
+		t.Errorf("API after refused reload: %d %q", status, b)
+	}
+}
+
+func TestDisable2FAWithRecoveryCodeAudited(t *testing.T) {
+	e := newTestEnv(t)
+	c := e.login(t)
+	_, codes := enableTOTP(t, e)
+	resp, body := e.post(t, c, "/settings/2fa/disable", url.Values{"password": {e.password}, "code": {codes[0]}})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status %d %q", resp.StatusCode, body)
+	}
+	evs := e.auditEvents(t)
+	if !slices.Contains(evs, audit.RecoveryCodeUsed) || !slices.Contains(evs, audit.TOTPDisabled) {
+		t.Errorf("events = %v", evs)
+	}
+	if on, _ := e.app.Admin.TOTPEnabled(ctx); on {
+		t.Error("still enabled")
+	}
+}
+
+func TestRotateWithActiveKeyMissingShowsBanner(t *testing.T) {
+	e := newTestEnv(t)
+	c := e.login(t)
+	ks, _ := e.app.Vault.KeyringStatus(ctx)
+	active := ks.Active
+	// Simulate a keyring that lost the active key (e.g. swapped by another
+	// path) by reloading the raw keyring directly.
+	next := crypto.GenerateMasterKey()
+	if err := os.WriteFile(e.app.Cfg.MasterKeyFile, []byte(next+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.app.Ring.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	keys, _ := crypto.ParseKeyring(next)
+	resp, body := e.post(t, c, "/settings/keyring/rotate", url.Values{"target": {keys[0].Fingerprint()}, "password": {e.password}})
+	if resp.StatusCode != http.StatusConflict || !strings.Contains(body, "The active key <code>"+active.ShortID()+"</code> is not in the keyring") {
+		t.Errorf("status %d %q", resp.StatusCode, body)
+	}
+}
