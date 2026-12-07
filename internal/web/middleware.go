@@ -13,7 +13,10 @@ import (
 
 const (
 	contentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
-	permissionsPolicy     = "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+	permissionsPolicy     = "accelerometer=(), ambient-light-sensor=(), autoplay=(), battery=(), camera=(), " +
+		"clipboard-read=(), clipboard-write=(self), display-capture=(), document-domain=(), encrypted-media=(), " +
+		"fullscreen=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), midi=(), payment=(), " +
+		"picture-in-picture=(), publickey-credentials-get=(), screen-wake-lock=(), serial=(), usb=(), xr-spatial-tracking=()"
 
 	// maxBodyBytes bounds every request body (largest legitimate body: a
 	// 1 MiB .env import plus multipart overhead).
@@ -52,6 +55,13 @@ func (s *server) securityHeaders(next http.Handler) http.Handler {
 		}
 		if r.Body != nil {
 			r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+		}
+		if len(s.app.Cfg.TrustedProxies) == 0 && r.Header.Get("X-Forwarded-For") != "" {
+			s.xffWarning.Do(func() {
+				log.Printf("WARNING: request with X-Forwarded-For received but ATHENA_TRUSTED_PROXIES is empty: " +
+					"the header is ignored and every client appears as the proxy's address (shared login lockout, " +
+					"broken token IP allowlists, useless audit IPs). Set ATHENA_TRUSTED_PROXIES to your reverse proxy's address or network.")
+			})
 		}
 		next.ServeHTTP(w, r)
 	})

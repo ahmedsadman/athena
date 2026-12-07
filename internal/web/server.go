@@ -7,7 +7,9 @@ import (
 	"log"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"athena/internal/api"
@@ -38,6 +40,7 @@ type server struct {
 	origin       string // scheme://host[:port] of BaseURL
 	imports      *pendingStore[pendingImport]
 	totp         *pendingStore[string] // TOTP secrets awaiting a first valid code
+	xffWarning   sync.Once             // logs once: X-Forwarded-For seen without trusted proxies
 }
 
 // NewFromApp builds the production rate limiters and API handler, then New.
@@ -84,7 +87,29 @@ func New(d Deps) (http.Handler, error) {
 		s.cookieName, s.secureCookie = "athena_session", false
 		log.Printf("WARNING: ATHENA_INSECURE_COOKIES is set: session cookies are sent without Secure. Use only for local development over plain HTTP.")
 	}
+	if msg := baseURLCookieWarning(d.App.Cfg.BaseURL, d.App.Cfg.InsecureCookies); msg != "" {
+		log.Print(msg)
+	}
 	return s.routes()
+}
+
+// baseURLCookieWarning explains the silent login loop that follows from a
+// plain-http BaseURL on a non-loopback host: browsers drop the Secure session
+// cookie there. Loopback hosts are exempt (browsers treat them as secure).
+func baseURLCookieWarning(u *url.URL, insecureCookies bool) string {
+	if u.Scheme != "http" || insecureCookies {
+		return ""
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return ""
+	}
+	if ip, err := netip.ParseAddr(host); err == nil && ip.IsLoopback() {
+		return ""
+	}
+	return "WARNING: ATHENA_BASE_URL uses http:// on a non-local host while session cookies are Secure: " +
+		"browsers will drop the cookie and login will loop. Serve Athena over https (recommended) " +
+		"or set ATHENA_INSECURE_COOKIES=true for plain-HTTP testing only."
 }
 
 func (s *server) routes() (http.Handler, error) {

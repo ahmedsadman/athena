@@ -1,8 +1,10 @@
 package web
 
 import (
+	"bytes"
 	"fmt"
 	"io/fs"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -24,6 +26,11 @@ import (
 
 const wantCSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 
+const wantPermissionsPolicy = "accelerometer=(), ambient-light-sensor=(), autoplay=(), battery=(), camera=(), " +
+	"clipboard-read=(), clipboard-write=(self), display-capture=(), document-domain=(), encrypted-media=(), " +
+	"fullscreen=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), midi=(), payment=(), " +
+	"picture-in-picture=(), publickey-credentials-get=(), screen-wake-lock=(), serial=(), usb=(), xr-spatial-tracking=()"
+
 func checkSecurityHeaders(t *testing.T, label string, h http.Header) {
 	t.Helper()
 	want := map[string]string{
@@ -31,7 +38,7 @@ func checkSecurityHeaders(t *testing.T, label string, h http.Header) {
 		"Strict-Transport-Security": "max-age=63072000; includeSubDomains",
 		"X-Content-Type-Options":    "nosniff",
 		"Referrer-Policy":           "same-origin",
-		"Permissions-Policy":        "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+		"Permissions-Policy":        wantPermissionsPolicy,
 	}
 	for k, v := range want {
 		if got := h.Get(k); got != v {
@@ -628,6 +635,85 @@ func TestHandleFailsClosedForNonReadPatterns(t *testing.T) {
 		}
 		if got := serve(c.method, c.path, true, true); got != http.StatusTeapot {
 			t.Errorf("%s %s with Origin and token: %d, want handler", c.method, c.path, got)
+		}
+	}
+}
+
+func captureLog(t *testing.T) *syncBuffer {
+	t.Helper()
+	buf := &syncBuffer{}
+	prev := log.Writer()
+	log.SetOutput(buf)
+	t.Cleanup(func() { log.SetOutput(prev) })
+	return buf
+}
+
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+func TestForwardedForWithoutTrustedProxiesWarnsOnce(t *testing.T) {
+	e := newTestEnv(t)
+	buf := captureLog(t)
+	for i := 0; i < 3; i++ {
+		req, err := http.NewRequest(http.MethodGet, e.srv.URL+"/up", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("X-Forwarded-For", "198.51.100.7")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+	}
+	if n := strings.Count(buf.String(), "X-Forwarded-For received but ATHENA_TRUSTED_PROXIES is empty"); n != 1 {
+		t.Fatalf("warnings = %d, log %q", n, buf.String())
+	}
+	if strings.Contains(buf.String(), "198.51.100.7") {
+		t.Fatal("warning echoes the forwarded address")
+	}
+}
+
+func TestBaseURLCookieWarning(t *testing.T) {
+	cases := []struct {
+		raw      string
+		insecure bool
+		warn     bool
+	}{
+		{"http://athena.example.com", false, true},
+		{"http://192.0.2.10:8080", false, true},
+		{"http://athena.example.com", true, false},
+		{"https://athena.example.com", false, false},
+		{"http://localhost:8080", false, false},
+		{"http://app.localhost", false, false},
+		{"http://127.0.0.1:8080", false, false},
+		{"http://[::1]:8080", false, false},
+	}
+	for _, c := range cases {
+		u, err := url.Parse(c.raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := baseURLCookieWarning(u, c.insecure)
+		if (got != "") != c.warn {
+			t.Errorf("%s insecure=%v: warning %q", c.raw, c.insecure, got)
+		}
+		if got != "" && !strings.Contains(got, "ATHENA_BASE_URL") {
+			t.Errorf("%s: warning lacks variable name: %q", c.raw, got)
 		}
 	}
 }
