@@ -2,8 +2,13 @@
 #   mkdir -p data keys && openssl rand -base64 32 > keys/master.keys
 #   sudo chown -R 65532:65532 data keys && sudo chmod 400 keys/master.keys && sudo chmod 500 keys
 # ./data and ./keys must exist and be owned by UID 65532 (the container user).
-# Put ATHENA_BASE_URL (and optionally ATHENA_TRUSTED_PROXIES) in a .env file
-# next to this file, e.g. ATHENA_BASE_URL=https://athena.example.com
+# Put ATHENA_BASE_URL and ATHENA_TRUSTED_PROXIES in a .env file next to this
+# file, e.g. ATHENA_BASE_URL=https://athena.example.com
+# ATHENA_TRUSTED_PROXIES is REQUIRED behind any reverse proxy (the Caddy service
+# below or a proxy on the host): otherwise every client shares the proxy's IP,
+# so failed logins lock everyone out, token IP allow-lists break and audit IPs
+# are useless. Typical value: ATHENA_TRUSTED_PROXIES=172.16.0.0/12 (Docker's
+# default bridge range; or the subnet from `docker network inspect`).
 services:
   athena:
     # Replace OWNER with the GitHub account that publishes the image,
@@ -13,6 +18,7 @@ services:
     restart: unless-stopped
     environment:
       ATHENA_BASE_URL: ${ATHENA_BASE_URL:?set ATHENA_BASE_URL, e.g. https://athena.example.com}
+      # Required behind a reverse proxy, e.g. 172.16.0.0/12 (see the header).
       ATHENA_TRUSTED_PROXIES: ${ATHENA_TRUSTED_PROXIES:-}
     volumes:
       - ./data:/data
@@ -20,18 +26,20 @@ services:
       # `secrets:` (a deliberate deviation from spec 12.3). Single-file secret
       # mounts are not refreshed on edit, whereas a directory mount lets the
       # server see keyring changes (key rotation) live.
-      # Put master.keys in ./keys (owned by uid 65532, mode 0600).
+      # Put master.keys in ./keys (owned by uid 65532, mode 0400).
       - ./keys:/run/secrets/athena:ro
     ports:
       - "127.0.0.1:8080:8080"
     read_only: true
+    tmpfs: [/tmp]
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
 
   # Example TLS-terminating reverse proxy. Uncomment, set your domain, and set
-  # ATHENA_BASE_URL=https://athena.example.com and ATHENA_TRUSTED_PROXIES to the
-  # proxy's network range. You can then drop the athena `ports:` entry.
+  # ATHENA_BASE_URL=https://athena.example.com and (required) ATHENA_TRUSTED_PROXIES
+  # to the proxy's network range, e.g. 172.16.0.0/12. You can then drop the athena
+  # `ports:` entry.
   #
   # caddy:
   #   image: caddy:2
