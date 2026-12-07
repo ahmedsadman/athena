@@ -133,14 +133,11 @@ func (s *server) setSessionCookie(w http.ResponseWriter, value string, maxAge in
 // the client to the login page (HX-Redirect for htmx requests).
 func (s *server) requireSession(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		c, err := r.Cookie(s.cookieName)
-		if err != nil || c.Value == "" {
-			toLogin(w, r)
-			return
-		}
-		sess, err := s.app.Sessions.Get(r.Context(), c.Value)
+		sess, err := s.currentSession(r)
 		if errors.Is(err, auth.ErrNoSession) {
-			s.setSessionCookie(w, "", -1)
+			if !errors.Is(err, errNoCookie) {
+				s.setSessionCookie(w, "", -1) // stale cookie
+			}
 			toLogin(w, r)
 			return
 		}

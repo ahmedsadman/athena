@@ -2,6 +2,7 @@ package web
 
 import (
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"sync"
@@ -51,13 +52,25 @@ type loginData struct {
 	Error    string
 }
 
-// currentSession returns the live session for the request cookie, if any.
-func (s *server) currentSession(r *http.Request) (auth.Session, bool) {
+// errNoCookie is the ErrNoSession of a request without a session cookie, so
+// callers can tell it from a stale cookie (which they should clear).
+var errNoCookie = fmt.Errorf("%w: no cookie", auth.ErrNoSession)
+
+// currentSession returns the live session for the request cookie. It returns
+// an error wrapping auth.ErrNoSession when there is none: errNoCookie without
+// a cookie, auth.ErrNoSession for an unknown or expired one.
+func (s *server) currentSession(r *http.Request) (auth.Session, error) {
 	c, err := r.Cookie(s.cookieName)
 	if err != nil || c.Value == "" {
-		return auth.Session{}, false
+		return auth.Session{}, errNoCookie
 	}
-	sess, err := s.app.Sessions.Get(r.Context(), c.Value)
+	return s.app.Sessions.Get(r.Context(), c.Value)
+}
+
+// existingSession is currentSession for pages that also work logged out: a
+// lookup failure is logged and treated as no session.
+func (s *server) existingSession(r *http.Request) (auth.Session, bool) {
+	sess, err := s.currentSession(r)
 	if err != nil {
 		if !errors.Is(err, auth.ErrNoSession) {
 			log.Printf("web: load session: %v", err)
@@ -87,7 +100,7 @@ func (s *server) renderLogin(w http.ResponseWriter, r *http.Request, status int,
 }
 
 func (s *server) loginPage(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.currentSession(r); ok {
+	if _, ok := s.existingSession(r); ok {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
@@ -176,7 +189,7 @@ func (s *server) loginSubmit(w http.ResponseWriter, r *http.Request) {
 
 	s.loginLimiter.Reset(s.limiterKey(r))
 	// Drop any session the browser still holds; every login gets a new ID.
-	if old, ok := s.currentSession(r); ok {
+	if old, ok := s.existingSession(r); ok {
 		if err := s.app.Sessions.Delete(ctx, old.IDHash); err != nil {
 			log.Printf("web: delete previous session: %v", err)
 		}
