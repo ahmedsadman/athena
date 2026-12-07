@@ -106,11 +106,27 @@ func (v *Vault) RenameProject(ctx context.Context, id int64, newName string) err
 	if err := validate.Name("project", newName); err != nil {
 		return err
 	}
-	res, err := v.st.DB.ExecContext(ctx, `UPDATE projects SET name=?, updated_at=? WHERE id=?`, newName, v.ts(), id)
-	if err != nil {
-		return mapErr(err)
-	}
-	return needRow(res)
+	return v.st.WithTx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE projects SET name=?, updated_at=? WHERE id=?`, newName, v.ts(), id)
+		if err != nil {
+			return mapErr(err)
+		}
+		if err := needRow(res); err != nil {
+			return err
+		}
+		return relabelTokens(ctx, tx, `SELECT id FROM environments WHERE project_id=?`, id)
+	})
+}
+
+// relabelTokens refreshes the denormalised "project/env" label of tokens bound
+// to the environments selected by scope. Tokens of deleted environments have a
+// NULL environment_id and keep their historical label.
+func relabelTokens(ctx context.Context, tx *sql.Tx, scope string, args ...any) error {
+	//nolint:gosec // scope is a fixed SQL fragment; values are bound as args
+	_, err := tx.ExecContext(ctx,
+		`UPDATE tokens SET env_label=(SELECT p.name||'/'||e.name FROM environments e JOIN projects p ON p.id=e.project_id WHERE e.id=tokens.environment_id)
+		 WHERE environment_id IN (`+scope+`)`, args...)
+	return err
 }
 
 func needRow(res sql.Result) error {
@@ -191,11 +207,16 @@ func (v *Vault) RenameEnvironment(ctx context.Context, id int64, newName string)
 	if err := validate.Name("environment", newName); err != nil {
 		return err
 	}
-	res, err := v.st.DB.ExecContext(ctx, `UPDATE environments SET name=?, updated_at=? WHERE id=?`, newName, v.ts(), id)
-	if err != nil {
-		return mapErr(err)
-	}
-	return needRow(res)
+	return v.st.WithTx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE environments SET name=?, updated_at=? WHERE id=?`, newName, v.ts(), id)
+		if err != nil {
+			return mapErr(err)
+		}
+		if err := needRow(res); err != nil {
+			return err
+		}
+		return relabelTokens(ctx, tx, `SELECT ?`, id)
+	})
 }
 
 // envScope selects the environments affected by a deletion or impact query.

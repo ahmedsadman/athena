@@ -421,3 +421,49 @@ func TestCrossEnvironmentCiphertextMoveFails(t *testing.T) {
 		t.Fatalf("same project: %v", err)
 	}
 }
+
+func TestRenameUpdatesTokenEnvLabel(t *testing.T) {
+	v, st, _ := newTestVault(t)
+	p := mustProject(t, v, "app", "dev", "prod", "old")
+	dev := mustEnv(t, v, p, "dev")
+	prod := mustEnv(t, v, p, "prod")
+	old := mustEnv(t, v, p, "old")
+	other := mustProject(t, v, "other", "dev")
+	otherDev := mustEnv(t, v, other, "dev")
+	ins := func(name string, envID int64, label string) {
+		mustExec(t, st, `INSERT INTO tokens(name,display_prefix,token_hash,environment_id,env_label,created_at) VALUES(?,?,?,?,?,1)`,
+			name, "p", name, envID, label)
+	}
+	ins("t-dev", dev.ID, "app/dev")
+	ins("t-prod", prod.ID, "app/prod")
+	ins("t-old", old.ID, "app/old")
+	ins("t-other", otherDev.ID, "other/dev")
+	if _, err := v.DeleteEnvironment(ctx, old.ID); err != nil {
+		t.Fatal(err)
+	}
+	label := func(name string) string {
+		var l string
+		mustScan(t, st.DB.QueryRow(`SELECT env_label FROM tokens WHERE name=?`, name), &l)
+		return l
+	}
+	if err := v.RenameEnvironment(ctx, dev.ID, "development"); err != nil {
+		t.Fatal(err)
+	}
+	if got := label("t-dev"); got != "app/development" {
+		t.Fatalf("after env rename: %q", got)
+	}
+	if got := label("t-prod"); got != "app/prod" {
+		t.Fatalf("sibling env changed: %q", got)
+	}
+	if err := v.RenameProject(ctx, p.ID, "app2"); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{
+		"t-dev": "app2/development", "t-prod": "app2/prod",
+		"t-old": "app/old", "t-other": "other/dev",
+	} {
+		if got := label(name); got != want {
+			t.Fatalf("%s: got %q want %q", name, got, want)
+		}
+	}
+}

@@ -425,3 +425,25 @@ func TestCreateTokenHTMX(t *testing.T) {
 		t.Fatal("missing no-store")
 	}
 }
+
+func TestTokensPageShowsRenamedEnvironment(t *testing.T) {
+	e, c := secretsEnv(t)
+	createToken(t, e, c, "gh-deploy")
+	if resp, body := e.post(t, c, "/projects/billing-api/envs/dev/rename", url.Values{"new_name": {"development"}}); resp.StatusCode >= 400 {
+		t.Fatalf("rename env: %d %q", resp.StatusCode, body)
+	}
+	if resp, body := e.post(t, c, "/projects/billing-api/rename", url.Values{"new_name": {"billing"}}); resp.StatusCode >= 400 {
+		t.Fatalf("rename project: %d %q", resp.StatusCode, body)
+	}
+	_, body := e.get(t, c, "/tokens")
+	if !strings.Contains(body, "billing/development") || strings.Contains(body, "billing-api/dev") {
+		t.Fatalf("tokens page env label not updated: %q", body)
+	}
+	resp, _ := e.post(t, c, fmt.Sprintf("/tokens/%d/revoke", tokenID(t, e, "gh-deploy")), nil)
+	if resp.StatusCode >= 400 {
+		t.Fatalf("revoke: %d", resp.StatusCode)
+	}
+	if ev := e.lastAudit(t); ev.Meta["env"] != "billing/development" || ev.Project != "billing" || ev.Environment != "development" {
+		t.Fatalf("revoke audit: %+v", ev)
+	}
+}
