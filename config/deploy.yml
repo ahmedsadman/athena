@@ -1,0 +1,16 @@
+service: athena
+# ATHENA_IMAGE is "<owner>/athena": Kamal prepends the registry server (ghcr.io) itself.
+image: <%= ENV.fetch("ATHENA_IMAGE") %>
+servers:
+  web:
+    hosts: [<%= ENV.fetch("ATHENA_DEPLOY_HOST") %>]
+    options: { read-only: true, cap-drop: ALL, security-opt: "no-new-privileges:true" }
+proxy: { ssl: true, host: <%= ENV.fetch("ATHENA_DOMAIN") %>, app_port: 8080, healthcheck: { path: /up } }
+ssh: { user: <%= ENV.fetch("ATHENA_DEPLOY_USER", "root") %> }
+registry: { server: ghcr.io, username: <%= ENV.fetch("KAMAL_REGISTRY_USERNAME") %>, password: [KAMAL_REGISTRY_PASSWORD] }
+volumes: ["/var/lib/athena:/data", "/etc/athena:/run/secrets/athena:ro"]
+env:
+  clear:
+    ATHENA_BASE_URL: https://<%= ENV.fetch("ATHENA_DOMAIN") %>
+    ATHENA_TRUSTED_PROXIES: <%= ENV.fetch("ATHENA_TRUSTED_PROXIES", "172.16.0.0/12") %>
+builder: { arch: amd64 }
