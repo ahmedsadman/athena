@@ -175,8 +175,7 @@ func (s *server) loadImport(w http.ResponseWriter, r *http.Request, env vault.En
 	if !ok || pi.EnvID != env.ID {
 		if isHTMX(r) {
 			// 404 stays the status; app.js swaps it because HX-Retarget is set.
-			w.Header().Set("HX-Retarget", "#main")
-			w.Header().Set("HX-Reswap", "innerHTML")
+			retarget(w, r, "#main", "innerHTML")
 			s.renderFragment(w, r, http.StatusNotFound, "import_gone", envPath(r.PathValue("project"), r.PathValue("env")))
 			return pendingImport{}, "", false
 		}

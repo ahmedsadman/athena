@@ -165,9 +165,8 @@ func (s *server) retiredKeys(ctx context.Context) map[string]bool {
 // renderSettings writes the settings page. Error responses to htmx requests
 // carry HX-Retarget so app.js swaps them in (htmx ignores 4xx/5xx otherwise).
 func (s *server) renderSettings(w http.ResponseWriter, r *http.Request, status int, p settingsPage) {
-	if status >= 400 && isHTMX(r) {
-		w.Header().Set("HX-Retarget", "#main")
-		w.Header().Set("HX-Reswap", "innerHTML")
+	if status >= 400 {
+		retarget(w, r, "#main", "innerHTML")
 	}
 	s.render(w, r, status, "settings", p)
 }

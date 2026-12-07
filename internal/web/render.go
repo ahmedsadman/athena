@@ -166,6 +166,16 @@ func (s *server) execute(w http.ResponseWriter, t *template.Template, status int
 	_, _ = buf.WriteTo(w)
 }
 
+// retarget points an htmx response at target with the given swap style
+// (HX-Retarget, HX-Reswap). Other requests are left alone. app.js swaps 4xx
+// responses only when HX-Retarget is set (422 always).
+func retarget(w http.ResponseWriter, r *http.Request, target, swap string) {
+	if isHTMX(r) {
+		w.Header().Set("HX-Retarget", target)
+		w.Header().Set("HX-Reswap", swap)
+	}
+}
+
 // serverError logs err and answers a generic 500; details stay in the log.
 func serverError(w http.ResponseWriter, what string, err error) {
 	log.Printf("web: %s: %v", what, err)
