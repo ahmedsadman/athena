@@ -36,7 +36,7 @@ func (v *Vault) ListSecrets(ctx context.Context, envID int64) ([]SecretMeta, err
 		if err := rows.Scan(&m.Key, &u); err != nil {
 			return nil, err
 		}
-		m.UpdatedAt = unix(u)
+		m.UpdatedAt = store.Time(u)
 		out = append(out, m)
 	}
 	return out, rows.Err()

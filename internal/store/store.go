@@ -25,6 +25,21 @@ type Querier interface {
 	QueryRowContext(ctx context.Context, q string, args ...any) *sql.Row
 }
 
+// RowScanner is satisfied by *sql.Row and *sql.Rows.
+type RowScanner interface{ Scan(dest ...any) error }
+
+// Time converts a stored Unix timestamp (seconds) to a UTC time.
+func Time(unix int64) time.Time { return time.Unix(unix, 0).UTC() }
+
+// NullTime is Time for a nullable column: NULL is nil.
+func NullTime(n sql.NullInt64) *time.Time {
+	if !n.Valid {
+		return nil
+	}
+	t := Time(n.Int64)
+	return &t
+}
+
 // ErrNotFound is returned when a requested row does not exist.
 var ErrNotFound = errors.New("not found")
 
