@@ -12,15 +12,6 @@ import (
 	"athena/internal/store"
 )
 
-func newKey(t *testing.T) *crypto.MasterKey {
-	t.Helper()
-	ks, err := crypto.ParseKeyringEnv(crypto.GenerateMasterKey())
-	if err != nil {
-		t.Fatal(err)
-	}
-	return ks[0]
-}
-
 type rotEnv struct {
 	v    *Vault
 	st   *store.Store

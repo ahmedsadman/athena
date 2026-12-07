@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	msgInvalidCredentials = "Invalid credentials"
+	msgInvalidCredentials = "Invalid credentials" //nolint:gosec // user-facing message, not a credential
 	msgLocked             = "Too many failed attempts. Try again in 15 minutes."
 	msgBusy               = "Another login attempt is in progress."
 )

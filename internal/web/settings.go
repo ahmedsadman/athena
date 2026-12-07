@@ -316,7 +316,7 @@ func enrolment(id, secret string) (*totpEnrol, error) {
 	return &totpEnrol{
 		ID: id,
 		// Built here from our own PNG bytes, so marking it safe is sound.
-		QR:     template.URL("data:image/png;base64," + base64.StdEncoding.EncodeToString(png)),
+		QR:     template.URL("data:image/png;base64," + base64.StdEncoding.EncodeToString(png)), //nolint:gosec // data URL built from our own QR PNG bytes
 		Secret: groupSecret(secret),
 	}, nil
 }
@@ -472,7 +472,8 @@ func (s *server) settingsRecoveryCodes(w http.ResponseWriter, r *http.Request) {
 func (s *server) settingsRevokeSession(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	id := r.PathValue("idhash")
-	status, msg := http.StatusOK, ""
+	var status int
+	var msg string
 	if id == sessionFrom(r).IDHash {
 		status, msg = http.StatusBadRequest, "This is your current session. Use Log out to end it."
 	} else {

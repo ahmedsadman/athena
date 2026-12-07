@@ -93,7 +93,7 @@ func VerifyPassword(encoded, pw string) (ok, needsRehash bool, err error) {
 		m64 > maxArgonMemory || t64 > maxArgonTime {
 		return false, false, errBadHash
 	}
-	m, t, p := uint32(m64), uint32(t64), uint8(p64)
+	m, t, p := uint32(m64), uint32(t64), uint8(p64) //nolint:gosec // parseField bounds p to 8 bits and m,t to 32 bits
 	salt, err := base64.RawStdEncoding.DecodeString(parts[4])
 	if err != nil || len(salt) < 8 || len(salt) > 64 {
 		return false, false, errBadHash
@@ -102,7 +102,7 @@ func VerifyPassword(encoded, pw string) (ok, needsRehash bool, err error) {
 	if err != nil || len(want) < 16 || len(want) > 64 {
 		return false, false, errBadHash
 	}
-	got := argon2.IDKey([]byte(pw), salt, t, m, p, uint32(len(want)))
+	got := argon2.IDKey([]byte(pw), salt, t, m, p, uint32(len(want))) //nolint:gosec // len(want) is checked to be 16..64 above
 	if subtle.ConstantTimeCompare(got, want) != 1 {
 		return false, false, nil
 	}
