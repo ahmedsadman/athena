@@ -504,3 +504,30 @@ func TestSecretMetaAndCreateSecret(t *testing.T) {
 		t.Fatalf("missing key: %v", err)
 	}
 }
+
+func TestListEnvironmentPaths(t *testing.T) {
+	v, _, _ := newTestVault(t)
+	if got, err := v.ListEnvironmentPaths(ctx); err != nil || len(got) != 0 {
+		t.Fatalf("empty: %v %v", got, err)
+	}
+	b := mustProject(t, v, "b", "prod", "dev")
+	a := mustProject(t, v, "a", "staging")
+	mustProject(t, v, "c") // no environments: not listed
+	got, err := v.ListEnvironmentPaths(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []EnvPath{
+		{mustEnv(t, v, a, "staging").ID, "a", "staging"},
+		{mustEnv(t, v, b, "prod").ID, "b", "prod"},
+		{mustEnv(t, v, b, "dev").ID, "b", "dev"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got %v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("got %v, want %v", got, want)
+		}
+	}
+}
