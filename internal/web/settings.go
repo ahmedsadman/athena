@@ -13,6 +13,7 @@ import (
 
 	"athena/internal/audit"
 	"athena/internal/auth"
+	"athena/internal/crypto"
 	"athena/internal/store"
 	"athena/internal/validate"
 	"athena/internal/vault"
@@ -399,9 +400,12 @@ func (s *server) settings2FADisable(w http.ResponseWriter, r *http.Request) {
 	}
 	status, msg := http.StatusConflict, "Two-factor authentication is already off."
 	if on {
-		status, msg, err = s.guarded(r, func() error {
-			return s.app.Admin.DisableTOTP(ctx, r.PostFormValue("password"), r.PostFormValue("code"))
-		})
+		// reauth checks the password and a TOTP or recovery code (auditing a
+		// used recovery code), which is exactly what Admin.DisableTOTP checks.
+		status, msg, err = s.reauth(r)
+		if err == nil && status == 0 {
+			err = s.app.Admin.ForceDisableTOTP(ctx)
+		}
 		if err != nil {
 			serverError(w, "disable totp", err)
 			return
@@ -505,15 +509,49 @@ func (s *server) settingsRevokeSession(w http.ResponseWriter, r *http.Request) {
 	s.renderSettings(w, r, status, p)
 }
 
+// errActiveKeyAbsent refuses a reload whose keys lack the active key.
+type errActiveKeyAbsent struct{ short string }
+
+func (e errActiveKeyAbsent) Error() string { return "active key " + e.short + " absent" }
+
 func (s *server) settingsKeyringReload(w http.ResponseWriter, r *http.Request) {
-	err := s.app.Ring.Reload()
+	ctx := r.Context()
+	activeFP, haveActive, err := store.GetMeta(ctx, s.app.Store.DB, store.MetaActiveKey)
+	if err != nil {
+		serverError(w, "read active key", err)
+		return
+	}
+	// Swapping in a keyring without the active key would stop every
+	// decryption (and TOTP login) at once; refuse it and keep the old keys.
+	err = s.app.Ring.ReloadIf(func(keys []*crypto.MasterKey) error {
+		if !haveActive {
+			return nil
+		}
+		for _, k := range keys {
+			if k.Fingerprint() == activeFP {
+				return nil
+			}
+		}
+		return errActiveKeyAbsent{short: crypto.ShortIDOf(activeFP)}
+	})
 	n := len(s.app.Ring.Keys())
-	s.audit(r, audit.Entry{Event: audit.KeyringReloaded, Meta: map[string]any{"ok": err == nil, "keys": n}})
+	meta := map[string]any{"ok": err == nil, "keys": n}
+	var absent errActiveKeyAbsent
+	if errors.As(err, &absent) {
+		meta["error"] = "active key missing from keyring"
+	}
+	s.audit(r, audit.Entry{Event: audit.KeyringReloaded, Meta: meta})
 	p, ok := s.loadSettings(w, r)
 	if !ok {
 		return
 	}
-	if err != nil {
+	switch {
+	case errors.As(err, &absent):
+		p.Key.Msg.Err = "Keyring not reloaded: it does not contain the active key " + absent.short +
+			". Put that key back in " + s.keySource() + "."
+		s.renderSettings(w, r, http.StatusUnprocessableEntity, p)
+		return
+	case err != nil:
 		// Keyring errors name line numbers and problems, never key material.
 		p.Key.Msg.Err = "Keyring not reloaded: " + err.Error() + ". Athena keeps using the keys it had."
 		s.renderSettings(w, r, http.StatusUnprocessableEntity, p)
@@ -521,6 +559,14 @@ func (s *server) settingsKeyringReload(w http.ResponseWriter, r *http.Request) {
 	}
 	p.Key.Msg.OK = "Keyring reloaded: " + plural(n, "key") + "."
 	s.renderSettings(w, r, http.StatusOK, p)
+}
+
+// keySource names where the keys live, for messages.
+func (s *server) keySource() string {
+	if s.app.Cfg.UsesEnvKey() {
+		return "ATHENA_MASTER_KEY"
+	}
+	return "master.keys"
 }
 
 func (s *server) settingsKeyringRotate(w http.ResponseWriter, r *http.Request) {
@@ -536,7 +582,13 @@ func (s *server) settingsKeyringRotate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ks, err := s.app.Vault.KeyringStatus(ctx)
-	if err != nil {
+	var missing *store.ActiveKeyMissingError
+	switch {
+	case errors.As(err, &missing):
+		// The panel shows the missing-key banner; nothing can be rotated.
+		fail(http.StatusConflict, "Rotation is not possible while the active key is missing from the keyring.")
+		return
+	case err != nil:
 		serverError(w, "keyring status", err)
 		return
 	}
@@ -562,6 +614,8 @@ func (s *server) settingsKeyringRotate(w http.ResponseWriter, r *http.Request) {
 
 	oldShort := ks.Active.ShortID()
 	err = s.app.Vault.Rotate(ctx, target)
+	// The outcome must be audited even if the client has gone away.
+	ar := r.WithContext(context.WithoutCancel(ctx))
 	switch {
 	case errors.Is(err, vault.ErrRotationAmbiguous):
 		fail(http.StatusUnprocessableEntity, msgAmbiguous)
@@ -575,11 +629,11 @@ func (s *server) settingsKeyringRotate(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		// Vault errors name environments and steps, never values or keys.
 		log.Printf("web: master key rotation failed: %v", err)
-		s.audit(r, audit.Entry{Event: audit.MasterKeyRotationFailed, Meta: map[string]any{"error": err.Error()}})
+		s.audit(ar, audit.Entry{Event: audit.MasterKeyRotationFailed, Meta: map[string]any{"error": err.Error()}})
 		fail(http.StatusInternalServerError, msgRotateFailed)
 		return
 	}
-	s.audit(r, audit.Entry{Event: audit.MasterKeyRotated, Meta: map[string]any{"from": oldShort, "to": newShort}})
+	s.audit(ar, audit.Entry{Event: audit.MasterKeyRotated, Meta: map[string]any{"from": oldShort, "to": newShort}})
 	p, ok := s.loadSettings(w, r)
 	if !ok {
 		return

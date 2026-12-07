@@ -87,7 +87,12 @@ func NewEnvKeyring(value string) (*Keyring, error) {
 }
 
 // Reload re-reads the source. On error the previous keys are kept.
-func (r *Keyring) Reload() error {
+func (r *Keyring) Reload() error { return r.ReloadIf(nil) }
+
+// ReloadIf re-reads and parses the source, then swaps the keys in only if
+// check (when non-nil) accepts the parsed set. On any error, including the
+// check's, the previous keys are kept and the error is returned.
+func (r *Keyring) ReloadIf(check func([]*MasterKey) error) error {
 	r.reload.Lock()
 	defer r.reload.Unlock()
 	text, err := r.load()
@@ -97,6 +102,11 @@ func (r *Keyring) Reload() error {
 	keys, err := r.parse(text)
 	if err != nil {
 		return err
+	}
+	if check != nil {
+		if err := check(keys); err != nil {
+			return err
+		}
 	}
 	r.mu.Lock()
 	r.keys = keys

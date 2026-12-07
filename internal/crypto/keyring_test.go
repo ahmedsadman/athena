@@ -2,6 +2,7 @@ package crypto
 
 import (
 	"encoding/base64"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -120,5 +121,44 @@ func TestParseKeyringWrongLength(t *testing.T) {
 	_, err := ParseKeyring(line + "\n")
 	if err == nil || err.Error() != "keyring line 1: key must be 32 bytes, got 16" {
 		t.Fatalf("got %v", err)
+	}
+}
+
+func TestKeyringReloadIfKeepsOldOnCheckFailure(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "keys")
+	k1, k2 := GenerateMasterKey(), GenerateMasterKey()
+	if err := os.WriteFile(p, []byte(k1+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r, err := NewFileKeyring(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fp := r.Keys()[0].Fingerprint()
+	if err := os.WriteFile(p, []byte(k2+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var seen int
+	err = r.ReloadIf(func(keys []*MasterKey) error {
+		seen = len(keys)
+		for _, k := range keys {
+			if k.Fingerprint() == fp {
+				return nil
+			}
+		}
+		return errors.New("active key missing")
+	})
+	if err == nil || err.Error() != "active key missing" || seen != 1 {
+		t.Fatalf("err %v seen %d", err, seen)
+	}
+	if keys := r.Keys(); len(keys) != 1 || keys[0].Fingerprint() != fp {
+		t.Fatal("old keys not kept")
+	}
+	// A passing check swaps as Reload does.
+	if err := os.WriteFile(p, []byte(k1+"\n"+k2+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.ReloadIf(func([]*MasterKey) error { return nil }); err != nil || len(r.Keys()) != 2 {
+		t.Fatalf("err %v keys %d", err, len(r.Keys()))
 	}
 }
