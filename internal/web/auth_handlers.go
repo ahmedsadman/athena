@@ -72,15 +72,13 @@ func (s *server) renderLogin(w http.ResponseWriter, r *http.Request, status int,
 	ctx := r.Context()
 	setUp, err := s.app.Admin.IsSetUp(ctx)
 	if err != nil {
-		log.Printf("web: login state: %v", err)
-		http.Error(w, "Internal error", http.StatusInternalServerError)
+		serverError(w, "login state", err)
 		return
 	}
 	d := loginData{NotSetUp: !setUp, Error: errMsg}
 	if setUp {
 		if d.TOTP, err = s.app.Admin.TOTPEnabled(ctx); err != nil {
-			log.Printf("web: login state: %v", err)
-			http.Error(w, "Internal error", http.StatusInternalServerError)
+			serverError(w, "login state", err)
 			return
 		}
 	}
@@ -149,8 +147,7 @@ func (s *server) loginSubmit(w http.ResponseWriter, r *http.Request) {
 		s.renderLogin(w, r, http.StatusUnauthorized, msgInvalidCredentials)
 		return
 	case err != nil:
-		log.Printf("web: authenticate: %v", err)
-		http.Error(w, "Internal error", http.StatusInternalServerError)
+		serverError(w, "authenticate", err)
 		return
 	}
 
@@ -163,8 +160,7 @@ func (s *server) loginSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	cookie, _, err := s.app.Sessions.Create(ctx, ipStr, r.UserAgent())
 	if err != nil {
-		log.Printf("web: create session: %v", err)
-		http.Error(w, "Internal error", http.StatusInternalServerError)
+		serverError(w, "create session", err)
 		return
 	}
 	s.setSessionCookie(w, cookie, 0)
@@ -179,17 +175,12 @@ func (s *server) loginSubmit(w http.ResponseWriter, r *http.Request) {
 func (s *server) logout(w http.ResponseWriter, r *http.Request) {
 	sess := sessionFrom(r)
 	if err := s.app.Sessions.Delete(r.Context(), sess.IDHash); err != nil {
-		log.Printf("web: delete session: %v", err)
-		http.Error(w, "Internal error", http.StatusInternalServerError)
+		serverError(w, "delete session", err)
 		return
 	}
 	s.setSessionCookie(w, "", -1)
 	s.audit(r, audit.Entry{Event: audit.Logout})
-	if isHTMX(r) {
-		// XHR would follow a 303 and swap the login page into the current one.
-		w.Header().Set("HX-Redirect", "/login")
-		w.WriteHeader(http.StatusNoContent)
-		return
-	}
-	http.Redirect(w, r, "/login", http.StatusSeeOther)
+	// htmx gets HX-Redirect: its XHR would follow a 303 and swap the login
+	// page into the current one.
+	redirect(w, r, "/login")
 }
