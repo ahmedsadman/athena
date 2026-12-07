@@ -5,7 +5,7 @@ name: deploy
 
 on:
   push:
-    branches: [main, build/v1] # TEMPORARY: build/v1 deploys for pre-merge verification; revert before merge
+    branches: [main]
     tags: ['v*']
   workflow_dispatch:
 
@@ -55,7 +55,7 @@ jobs:
 
   deploy:
     needs: image
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/build/v1' # TEMPORARY: revert before merge
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: production
     concurrency:
