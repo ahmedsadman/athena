@@ -32,11 +32,10 @@ type templates struct {
 
 // view is the data passed to every template.
 type view struct {
-	CSRF    string // session CSRF token ("" when logged out)
-	Path    string // request path, for highlighting navigation
-	Authed  bool   // whether a session is attached
-	Version string
-	Data    any // page-specific data
+	CSRF   string // session CSRF token ("" when logged out)
+	Path   string // request path, for highlighting navigation
+	Authed bool   // whether a session is attached
+	Data   any    // page-specific data
 
 	// Projects fills the sidebar (full authenticated pages only). CurProject
 	// and CurEnv are the names in the request path ({project}, {env}) so the
@@ -118,7 +117,6 @@ func (s *server) view(r *http.Request, data any) view {
 		CSRF:       sess.CSRFToken,
 		Path:       r.URL.Path,
 		Authed:     sess.IDHash != "",
-		Version:    s.app.Version,
 		Data:       data,
 		CurProject: r.PathValue("project"),
 		CurEnv:     r.PathValue("env"),
