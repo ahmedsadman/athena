@@ -56,9 +56,14 @@ func run(args []string, e env) int {
 		err = serve(e)
 	case "set-password":
 		err = setPassword(e)
-	case "disable-2fa", "backup":
-		fmt.Fprintln(e.stderr, "not implemented")
-		return 1
+	case "disable-2fa":
+		err = disable2FACmd(e)
+	case "backup":
+		if len(args) != 2 {
+			fmt.Fprintln(e.stderr, "usage: athena backup <path>")
+			return 2
+		}
+		err = backupCmd(e, args[1])
 	default:
 		fmt.Fprintln(e.stderr, usage)
 		return 2
@@ -78,12 +83,46 @@ func openApp(e env) (*app.App, error) {
 	return app.Open(context.Background(), cfg, version)
 }
 
+func disable2FACmd(e env) error {
+	a, err := openApp(e)
+	if err != nil {
+		return err
+	}
+	defer a.Close()
+	changed, err := disable2FA(context.Background(), a)
+	if err != nil {
+		return err
+	}
+	if changed {
+		fmt.Fprintln(e.stderr, "Two-factor authentication disabled.")
+	} else {
+		fmt.Fprintln(e.stderr, "Two-factor authentication is not enabled; nothing to do.")
+	}
+	return nil
+}
+
+func backupCmd(e env, dest string) error {
+	a, err := openApp(e)
+	if err != nil {
+		return err
+	}
+	defer a.Close()
+	if err := runBackup(context.Background(), a, dest); err != nil {
+		return err
+	}
+	fmt.Fprintf(e.stderr, "Backup written to %s. It is encrypted at rest; keep your master key offline and separate.\n", dest)
+	return nil
+}
+
 func serve(e env) error {
 	a, err := openApp(e)
 	if err != nil {
 		return err
 	}
 	defer a.Close()
+	if err := disableCoreDumps(); err != nil {
+		log.Printf("warning: could not disable core dumps: %v", err)
+	}
 	h, err := web.NewFromApp(a)
 	if err != nil {
 		return err
@@ -100,6 +139,15 @@ func serve(e env) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if err := a.Audit.Log(ctx, nil, audit.Entry{ActorType: audit.ActorCLI, Event: audit.ServerStarted,
+		Meta: map[string]any{"version": version}}); err != nil {
+		log.Printf("warning: audit %s failed: %v", audit.ServerStarted, err)
+	}
+	jobsCtx, cancelJobs := context.WithCancel(context.Background())
+	jobsDone := make(chan struct{})
+	go func() { defer close(jobsDone); a.RunJobs(jobsCtx) }()
+	defer func() { cancelJobs(); <-jobsDone }() // runs before a.Close (LIFO)
+
 	shutdownDone := make(chan error, 1)
 	go func() {
 		<-ctx.Done()
