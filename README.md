@@ -77,9 +77,21 @@ Secrets (best set on the `production` environment):
 | `SSH_PRIVATE_KEY` | Private key that can log in to the host as the deploy user. |
 | `SSH_KNOWN_HOSTS` | Output of `ssh-keyscan -t ed25519 203.0.113.10`, verified out of band. |
 
-Registry credentials are the workflow's `github.actor` and `GITHUB_TOKEN`; nothing to configure.
+Registry credentials are the workflow's `github.actor` and `GITHUB_TOKEN` (the deploy job is granted `packages: read` so the host can pull the image); nothing to configure.
 
 ### 3. First deploy
+
+Local Kamal commands (`set-password`, `disable-2fa`, `backup`, `deploy`) need the deploy
+environment exported in your local shell, with placeholders replaced by your values:
+
+```bash
+export ATHENA_IMAGE=<owner>/athena            # Kamal adds the ghcr.io/ prefix
+export ATHENA_DEPLOY_HOST=203.0.113.10
+export ATHENA_DOMAIN=athena.example.com
+export KAMAL_REGISTRY_USERNAME=<github-user>
+export KAMAL_REGISTRY_PASSWORD=<ghcr-token-with-read:packages>
+```
+
 
 Push to `main`. The workflow runs tests and linters, pushes the image, and deploys. Then set the
 admin password inside the running app's image (prompts twice, no echo):
@@ -104,7 +116,7 @@ directories mounted. Edit the `image:` line (replace `OWNER`), or switch to `bui
 ```bash
 mkdir -p data keys
 openssl rand -base64 32 > keys/master.keys
-sudo chown -R 65532:65532 data keys && chmod 400 keys/master.keys
+sudo chown -R 65532:65532 data keys && sudo chmod 400 keys/master.keys && sudo chmod 500 keys
 echo 'ATHENA_BASE_URL=https://athena.example.com' > .env
 docker compose up -d
 docker compose exec athena athena set-password
