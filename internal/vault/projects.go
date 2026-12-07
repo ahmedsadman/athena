@@ -203,6 +203,32 @@ func (v *Vault) EnvironmentPath(ctx context.Context, envID int64) (project, env 
 	return project, env, mapErr(err)
 }
 
+// EnvPath names an environment by its project.
+type EnvPath struct {
+	ID           int64
+	Project, Env string
+}
+
+// ListEnvironmentPaths lists every environment ordered by project name, then
+// by creation (the sidebar and tab order).
+func (v *Vault) ListEnvironmentPaths(ctx context.Context) ([]EnvPath, error) {
+	rows, err := v.st.DB.QueryContext(ctx,
+		`SELECT e.id,p.name,e.name FROM environments e JOIN projects p ON p.id=e.project_id ORDER BY p.name, e.created_at, e.id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []EnvPath
+	for rows.Next() {
+		var ep EnvPath
+		if err := rows.Scan(&ep.ID, &ep.Project, &ep.Env); err != nil {
+			return nil, err
+		}
+		out = append(out, ep)
+	}
+	return out, rows.Err()
+}
+
 func (v *Vault) RenameEnvironment(ctx context.Context, id int64, newName string) error {
 	if err := validate.Name("environment", newName); err != nil {
 		return err
