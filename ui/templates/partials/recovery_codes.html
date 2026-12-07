@@ -1,0 +1,12 @@
+{{define "recovery_codes"}}
+<div class="banner banner-warn" role="status">
+  <b>Save these recovery codes now. You won't see them again.</b>
+  <p class="small">Each code works once, in place of an authenticator code.</p>
+  <ol class="recovery-codes" id="recovery-codes">
+    {{- range .}}
+    <li><code>{{.}}</code></li>
+    {{- end}}
+  </ol>
+  <button type="button" class="btn btn-sm" data-copy-target="recovery-codes">Copy codes</button>
+</div>
+{{end}}
