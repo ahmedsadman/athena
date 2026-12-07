@@ -41,10 +41,16 @@ func TestSettingsPageRenders(t *testing.T) {
 	}
 	for _, want := range []string{"Change password", "Two-factor authentication", "Active sessions",
 		"this session", "Master key", "Active key: <code>" + ks.Active.ShortID() + "</code>",
-		"Reload keyring", "master.keys", "openssl rand -base64 32"} {
+		"Reload keyring", "master.keys", "openssl rand -base64 32",
+		"openssl rand -base64 32 | sudo tee -a /etc/athena/master.keys",
+		"openssl rand -base64 32 | sudo tee -a keys/master.keys"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("missing %q", want)
 		}
+	}
+	// The container path is not a host path: never offer it as one.
+	if strings.Contains(body, "&gt;&gt; "+e.app.Cfg.MasterKeyFile) {
+		t.Error("rotation step appends to the container key path")
 	}
 }
 

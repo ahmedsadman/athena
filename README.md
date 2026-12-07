@@ -171,7 +171,9 @@ docker compose --env-file <(curl -fsS -H "Authorization: Bearer $ATHENA_TOKEN" h
 # dotenv (default), json or shell
 curl -fsS -H "Authorization: Bearer $ATHENA_TOKEN" "https://athena.example.com/api/secrets?format=dotenv"
 curl -fsS -H "Authorization: Bearer $ATHENA_TOKEN" "https://athena.example.com/api/secrets?format=json"
-eval "$(curl -fsS -H "Authorization: Bearer $ATHENA_TOKEN" "https://athena.example.com/api/secrets?format=shell")"
+# shell: load into the current shell; a failed request stops the script
+out="$(curl -fsS -H "Authorization: Bearer $ATHENA_TOKEN" "https://athena.example.com/api/secrets?format=shell")" || exit 1
+eval "$out"
 ```
 
 Any authentication failure returns a generic `401`; the reason is only in the audit log.

@@ -28,7 +28,9 @@ docker compose --env-file <(curl -fsS -H "Authorization: Bearer $ATHENA_TOKEN" {
 const curlSnippet = `# dotenv (default), json or shell
 curl -fsS -H "Authorization: Bearer $ATHENA_TOKEN" "{{BASE}}/api/secrets?format=dotenv"
 curl -fsS -H "Authorization: Bearer $ATHENA_TOKEN" "{{BASE}}/api/secrets?format=json"
-eval "$(curl -fsS -H "Authorization: Bearer $ATHENA_TOKEN" "{{BASE}}/api/secrets?format=shell")"
+# shell: load into the current shell; a failed request stops the script
+out="$(curl -fsS -H "Authorization: Bearer $ATHENA_TOKEN" "{{BASE}}/api/secrets?format=shell")" || exit 1
+eval "$out"
 `
 
 // snippets returns the consumer recipes keyed "github", "compose" and "curl",

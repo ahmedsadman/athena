@@ -58,8 +58,25 @@ func TestImportPreviewNoValues(t *testing.T) {
 			t.Errorf("missing %s", tag)
 		}
 	}
-	if strings.Contains(body, `value="A" checked`) {
-		t.Error("unchanged key is checked")
+	if strings.Contains(body, `value="A"`) {
+		t.Error("unchanged key has a checkbox")
+	}
+}
+
+// A max-size upload is parsed in memory: no temp file, so the read-only root
+// filesystem (with no writable TMPDIR) is never a problem.
+func TestImportMaxSizeUploadNeedsNoTempFile(t *testing.T) {
+	e, c := secretsEnv(t)
+	t.Setenv("TMPDIR", t.TempDir()+"/does-not-exist")
+	content := "A=" + strings.Repeat("x", maxImportBytes-3) + "\n"
+	resp, body := multipartUpload(t, e, c, secP+"/import", "max.env", content)
+	if strings.Contains(body, "Could not read the upload.") || resp.StatusCode >= 500 {
+		t.Fatalf("status %d: max-size upload needed a temp file", resp.StatusCode)
+	}
+	// One byte over: still parsed in memory, so the user gets the size error.
+	_, body = multipartUpload(t, e, c, secP+"/import", "big.env", content+"x")
+	if !strings.Contains(body, "The file is too large (max 1 MiB).") {
+		t.Fatalf("oversized upload not reported as too large: %q", body)
 	}
 }
 

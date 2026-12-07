@@ -455,3 +455,38 @@ func TestTokenCreatedAuditHasName(t *testing.T) {
 		t.Fatalf("audit: %+v", ev)
 	}
 }
+
+// shellRecipe returns the curl snippet from its format=shell line onwards.
+func shellRecipe(t *testing.T) string {
+	t.Helper()
+	s := snippets("https://athena.example.com")["curl"]
+	i := strings.Index(s, "format=shell")
+	if i < 0 {
+		t.Fatalf("no shell recipe in %q", s)
+	}
+	return s[strings.LastIndex(s[:i], "\n")+1:]
+}
+
+func TestCurlShellSnippetStopsOnFailure(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash not installed")
+	}
+	run := func(curlBody string) (string, error) {
+		bin := t.TempDir()
+		if err := os.WriteFile(filepath.Join(bin, "curl"), []byte("#!/bin/sh\n"+curlBody), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("bash", "-c", shellRecipe(t)+"echo \"REACHED A=$A\"\n")
+		cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "ATHENA_TOKEN=placeholder")
+		out, err := cmd.Output()
+		return string(out), err
+	}
+	out, err := run("echo \"export A='1'\"\n")
+	if err != nil || !strings.Contains(out, "REACHED A=1") {
+		t.Fatalf("success path: %v %q", err, out)
+	}
+	out, err = run("echo 'curl: (22) The requested URL returned error: 401' >&2; exit 22\n")
+	if err == nil || strings.Contains(out, "REACHED") {
+		t.Fatalf("failure path continued: %v %q", err, out)
+	}
+}
