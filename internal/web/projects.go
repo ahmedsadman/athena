@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -56,16 +57,39 @@ func (s *server) loadProject(w http.ResponseWriter, r *http.Request) (vault.Proj
 	return p, true
 }
 
-// loadEnv resolves {project} and {env}.
-func (s *server) loadEnv(w http.ResponseWriter, r *http.Request) (vault.Project, vault.Environment, bool) {
-	p, ok := s.loadProject(w, r)
-	if !ok {
-		return p, vault.Environment{}, false
+// envByNames resolves an environment by project and environment name
+// (ErrNotFound when either is missing).
+func (s *server) envByNames(ctx context.Context, project, env string) (vault.Project, vault.Environment, error) {
+	p, err := s.app.Vault.ProjectByName(ctx, project)
+	if err != nil {
+		return vault.Project{}, vault.Environment{}, err
 	}
-	env, err := s.app.Vault.EnvironmentByName(r.Context(), p.ID, r.PathValue("env"))
+	e, err := s.app.Vault.EnvironmentByName(ctx, p.ID, env)
+	return p, e, err
+}
+
+// envLabels lists every environment as "project/env", in sidebar order,
+// leaving out the environment with ID skip (0 skips none).
+func (s *server) envLabels(ctx context.Context, skip int64) ([]string, error) {
+	paths, err := s.app.Vault.ListEnvironmentPaths(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, ep := range paths {
+		if ep.ID != skip {
+			out = append(out, ep.Project+"/"+ep.Env)
+		}
+	}
+	return out, nil
+}
+
+// loadEnv resolves {project} and {env}, writing 404/500 on failure.
+func (s *server) loadEnv(w http.ResponseWriter, r *http.Request) (vault.Project, vault.Environment, bool) {
+	p, env, err := s.envByNames(r.Context(), r.PathValue("project"), r.PathValue("env"))
 	if err != nil {
 		s.fail(w, "load environment", err)
-		return p, vault.Environment{}, false
+		return vault.Project{}, vault.Environment{}, false
 	}
 	return p, env, true
 }

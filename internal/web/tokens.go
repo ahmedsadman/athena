@@ -100,25 +100,6 @@ func (s *server) renderTokens(w http.ResponseWriter, r *http.Request, rev *revea
 
 func (s *server) tokensList(w http.ResponseWriter, r *http.Request) { s.renderTokens(w, r, nil) }
 
-// envOptions lists every "project/env" the token form can target.
-func (s *server) envOptions(r *http.Request) ([]string, error) {
-	projects, err := s.app.Vault.ListProjects(r.Context())
-	if err != nil {
-		return nil, err
-	}
-	var out []string
-	for _, p := range projects {
-		envs, err := s.app.Vault.ListEnvironments(r.Context(), p.ID)
-		if err != nil {
-			return nil, err
-		}
-		for _, e := range envs {
-			out = append(out, p.Name+"/"+e.Name)
-		}
-	}
-	return out, nil
-}
-
 // expiryHint is the "Expires on <date>." line for the preset (empty for
 // never and unparsed custom dates).
 func expiryHint(expiry, custom string, now time.Time) string {
@@ -133,7 +114,7 @@ func expiryHint(expiry, custom string, now time.Time) string {
 }
 
 func (s *server) newTokenDialog(r *http.Request, d newTokenDialog) (newTokenDialog, error) {
-	opts, err := s.envOptions(r)
+	opts, err := s.envLabels(r.Context(), 0)
 	if err != nil {
 		return d, err
 	}
@@ -152,18 +133,6 @@ func (s *server) newTokenForm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.renderFragment(w, r, http.StatusOK, "dialog_new_token", d)
-}
-
-func (s *server) resolveEnv(r *http.Request, project, env string) (int64, error) {
-	p, err := s.app.Vault.ProjectByName(r.Context(), project)
-	if err != nil {
-		return 0, err
-	}
-	e, err := s.app.Vault.EnvironmentByName(r.Context(), p.ID, env)
-	if err != nil {
-		return 0, err
-	}
-	return e.ID, nil
 }
 
 func tokenConflict(name string) string { return fmt.Sprintf("A token named %q already exists.", name) }
@@ -213,7 +182,7 @@ func (s *server) createToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	projName, envName, _ := strings.Cut(d.Env, "/")
-	envID, err := s.resolveEnv(r, projName, envName)
+	_, env, err := s.envByNames(r.Context(), projName, envName)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		d.EnvErr = "Choose an environment."
@@ -225,7 +194,7 @@ func (s *server) createToken(w http.ResponseWriter, r *http.Request) {
 	}
 	label := projName + "/" + envName
 	plain, tok, err := s.app.Tokens.Create(r.Context(), tokens.CreateParams{
-		Name: d.Name, EnvironmentID: envID, EnvLabel: label, ExpiresAt: exp, AllowedCIDRs: cidrs})
+		Name: d.Name, EnvironmentID: env.ID, EnvLabel: label, ExpiresAt: exp, AllowedCIDRs: cidrs})
 	if err != nil {
 		var ve *validate.Error
 		switch {
