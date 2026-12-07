@@ -24,9 +24,14 @@ type secretRow struct {
 	Name     string // key input content (edit rows)
 }
 
+// maskedRow builds the masked (value hidden) row of m in the environment at base.
+func maskedRow(base string, m vault.SecretMeta) secretRow {
+	return secretRow{Base: base, Key: m.Key, Updated: m.UpdatedAt}
+}
+
 // rowFor builds the masked row of m in the page's environment.
 func rowFor(pp projectPage, m vault.SecretMeta) secretRow {
-	return secretRow{Base: envPath(pp.Project.Name, pp.Env.Name), Key: m.Key, Updated: m.UpdatedAt}
+	return maskedRow(envPath(pp.Project.Name, pp.Env.Name), m)
 }
 
 func ago(t time.Time) string {
@@ -113,18 +118,12 @@ func (s *server) secretValue(w http.ResponseWriter, r *http.Request, env vault.E
 }
 
 func (s *server) meta(w http.ResponseWriter, r *http.Request, env vault.Environment, key string) (vault.SecretMeta, bool) {
-	keys, err := s.app.Vault.ListSecrets(r.Context(), env.ID)
+	m, err := s.app.Vault.SecretMeta(r.Context(), env.ID, key)
 	if err != nil {
-		serverError(w, "list secrets", err)
+		s.fail(w, "secret metadata", err)
 		return vault.SecretMeta{}, false
 	}
-	for _, m := range keys {
-		if m.Key == key {
-			return m, true
-		}
-	}
-	notFound(w)
-	return vault.SecretMeta{}, false
+	return m, true
 }
 
 func (s *server) auditSecret(r *http.Request, event string, p vault.Project, env vault.Environment, key string, meta map[string]any) {
@@ -178,36 +177,14 @@ func (s *server) secretCreate(w http.ResponseWriter, r *http.Request) {
 		s.renderFragment(w, r, http.StatusUnprocessableEntity, "secret_edit_row_frag",
 			secretRow{Base: envPath(p.Name, env.Name), New: true, Name: key, Value: value, Error: msg})
 	}
-	if err := validate.SecretKey(key); err != nil {
-		msg, _ := secretError(err, key)
-		fail(msg)
-		return
-	}
-	// PutSecret upserts, so refuse an existing key explicitly (metadata only,
-	// no decryption).
-	keys, err := s.app.Vault.ListSecrets(r.Context(), env.ID)
-	if err != nil {
-		serverError(w, "list secrets", err)
-		return
-	}
-	for _, m := range keys {
-		if m.Key == key {
-			fail(secretConflict(key))
-			return
-		}
-	}
-	created, err := s.app.Vault.PutSecret(r.Context(), env.ID, key, value)
-	if err != nil {
+	// CreateSecret never overwrites: an existing key is ErrConflict.
+	if err := s.app.Vault.CreateSecret(r.Context(), env.ID, key, value); err != nil {
 		msg, ok := secretError(err, key)
 		if !ok {
 			serverError(w, "create secret", err)
 			return
 		}
 		fail(msg)
-		return
-	}
-	if !created {
-		fail(secretConflict(key))
 		return
 	}
 	s.auditSecret(r, audit.SecretCreated, p, env, key, nil)
@@ -223,8 +200,7 @@ func (s *server) secretRow(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	s.renderFragment(w, r, http.StatusOK, "secret_row_frag",
-		secretRow{Base: envPath(p.Name, env.Name), Key: m.Key, Updated: m.UpdatedAt})
+	s.renderFragment(w, r, http.StatusOK, "secret_row_frag", maskedRow(envPath(p.Name, env.Name), m))
 }
 
 func (s *server) secretReveal(w http.ResponseWriter, r *http.Request) {
@@ -243,8 +219,9 @@ func (s *server) secretReveal(w http.ResponseWriter, r *http.Request) {
 	if !s.auditReveal(w, r, p, env, key, "reveal") {
 		return
 	}
-	s.renderFragment(w, r, http.StatusOK, "secret_row_frag",
-		secretRow{Base: envPath(p.Name, env.Name), Key: key, Value: v, Updated: m.UpdatedAt, Revealed: true})
+	row := maskedRow(envPath(p.Name, env.Name), m)
+	row.Value, row.Revealed = v, true
+	s.renderFragment(w, r, http.StatusOK, "secret_row_frag", row)
 }
 
 func (s *server) secretCopy(w http.ResponseWriter, r *http.Request) {
@@ -303,7 +280,7 @@ func (s *server) secretUpdate(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
-		s.renderFragment(w, r, http.StatusOK, "secret_row_frag", secretRow{Base: base, Key: m.Key, Updated: m.UpdatedAt})
+		s.renderFragment(w, r, http.StatusOK, "secret_row_frag", maskedRow(base, m))
 		return
 	}
 	if err := s.app.Vault.UpdateSecret(r.Context(), env.ID, key, newKey, value); err != nil {
@@ -325,7 +302,7 @@ func (s *server) secretUpdate(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	s.renderFragment(w, r, http.StatusOK, "secret_row_frag", secretRow{Base: base, Key: m.Key, Updated: m.UpdatedAt})
+	s.renderFragment(w, r, http.StatusOK, "secret_row_frag", maskedRow(base, m))
 }
 
 func (s *server) secretDelete(w http.ResponseWriter, r *http.Request) {
