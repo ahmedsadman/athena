@@ -138,7 +138,7 @@ func (h *Handler) secrets(w http.ResponseWriter, r *http.Request) {
 		body = dotenv.Marshal(values)
 	}
 	if err != nil {
-		log.Printf("api: encode %s failed: %v", format, err)
+		log.Printf("api: encode secrets failed: %v", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
