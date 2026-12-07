@@ -175,7 +175,7 @@
     <li>Click <b>Rotate to &lt;new short ID&gt;</b> and confirm with your password (and 2FA code if enabled). In one transaction Athena re-encrypts every value and the TOTP secret under the new key. Deploys keep working throughout.</li>
     <li>Athena then says the old key is no longer used: remove it from <code>ATHENA_MASTER_KEY</code>, restart, and update the offline copy.</li>
     {{- else}}
-    <li>On the host: <code>openssl rand -base64 32 &gt;&gt; {{.KeyFile}}</code> (append a second line) and save an offline copy. The key is generated on the host so it never passes through a browser or clipboard.</li>
+    <li>On the host, append a second line to the key file (mounted in the container at <code>{{.KeyFile}}</code>) and save an offline copy. With Kamal: <code>openssl rand -base64 32 | sudo tee -a /etc/athena/master.keys</code>. With docker compose, from the compose directory: <code>openssl rand -base64 32 | sudo tee -a keys/master.keys</code>. The key is generated on the host so it never passes through a browser or clipboard.</li>
     <li>Click <b>Reload keyring</b> to re-read the file. The new key appears as "available".</li>
     <li>Click <b>Rotate to &lt;new short ID&gt;</b> and confirm with your password (and 2FA code if enabled). In one transaction Athena re-encrypts every value and the TOTP secret under the new key. Deploys keep working throughout.</li>
     <li>Athena then says the old key is no longer used: remove its line from the file and update the offline copy. Reload keyring confirms only the active key remains.</li>

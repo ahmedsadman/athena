@@ -17,7 +17,7 @@
     <tbody>
       {{- range .Rows}}
       <tr>
-        <td class="col-check"><input type="checkbox" name="keys" value="{{.Key}}"{{if .Checked}} checked{{end}} aria-label="Import {{.Key}}"></td>
+        <td class="col-check">{{if ne .Status "unchanged"}}<input type="checkbox" name="keys" value="{{.Key}}"{{if .Checked}} checked{{end}} aria-label="Import {{.Key}}">{{end}}</td>
         <td class="col-key"><code>{{.Key}}</code></td>
         <td><span class="tag tag-{{.Status}}">{{.Status}}</span></td>
         <td class="col-actions">
