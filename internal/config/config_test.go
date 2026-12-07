@@ -102,3 +102,16 @@ func TestLoadRetentionAndCookies(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadRetentionUpperBound(t *testing.T) {
+	load := func(v string) (Config, error) {
+		return Load(env(map[string]string{"ATHENA_BASE_URL": "http://localhost", "ATHENA_AUDIT_RETENTION_DAYS": v}))
+	}
+	if _, err := load("999999"); err == nil || !strings.Contains(err.Error(), "ATHENA_AUDIT_RETENTION_DAYS") {
+		t.Fatalf("999999: err = %v", err)
+	}
+	c, err := load("36500")
+	if err != nil || c.AuditRetention != 36500*24*time.Hour {
+		t.Fatalf("36500: %v %v", c.AuditRetention, err)
+	}
+}
