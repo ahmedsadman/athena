@@ -68,7 +68,7 @@ Repository variables (Settings, Secrets and variables, Actions, Variables):
 | `ATHENA_DEPLOY_HOST` | `203.0.113.10` | The deploy job only runs when this is set. |
 | `ATHENA_DOMAIN` | `athena.example.com` | Public host name; kamal-proxy gets a Let's Encrypt certificate for it. |
 | `ATHENA_DEPLOY_USER` | `deploy` | Optional, defaults to `root`. |
-| `ATHENA_TRUSTED_PROXIES` | `172.16.0.0/12` | Optional. CIDR of the docker network kamal-proxy runs on. |
+| `ATHENA_TRUSTED_PROXIES` | `172.16.0.0/12` | CIDR of the docker network kamal-proxy runs on. Kamal always runs Athena behind kamal-proxy, so the deploy config falls back to `172.16.0.0/12` (Docker's default bridge range) when this is unset; override it only if your docker networks use another range. |
 
 Secrets (best set on the `production` environment):
 
@@ -122,8 +122,14 @@ docker compose up -d
 docker compose exec athena athena set-password
 ```
 
-`./data` and `./keys` must exist and be owned by UID 65532. Compose reads `ATHENA_BASE_URL` (and
-optionally `ATHENA_TRUSTED_PROXIES`) from `.env` or the environment. The keys are mounted as a
+`./data` and `./keys` must exist and be owned by UID 65532. Compose reads `ATHENA_BASE_URL` and
+`ATHENA_TRUSTED_PROXIES` from `.env` or the environment. **`ATHENA_TRUSTED_PROXIES` is required as soon
+as anything proxies to Athena** (the Caddy service below, or nginx/Caddy on the host): without it every
+client appears with the proxy's address, so one person's failed logins lock everyone out, token IP
+allow-lists cannot work and audit IPs are useless. Use `172.16.0.0/12` (Docker's default bridge range,
+which covers both a proxy container on the compose network and a host proxy reaching the container
+through the network gateway), or the exact subnet from `docker network inspect <project>_default`.
+Athena logs a warning if it sees `X-Forwarded-For` while this is empty. The keys are mounted as a
 **directory** rather than a compose secret so that edits to `keys/master.keys` (key rotation) are
 visible to the running server. Athena listens on `127.0.0.1:8080`; put a TLS-terminating proxy in front
 (a commented Caddy service is included in the compose file).
@@ -238,7 +244,7 @@ A forgotten password is reset with `athena set-password` the same way (it also e
 | `ATHENA_MASTER_KEY_FILE` | `/run/secrets/athena/master.keys` | Keyring file: one base64 key (32 bytes decoded) per line; blank lines and `#` comments allowed. Normally holds one key; holds two during a rotation. Mounted via its **directory** so edits on the host are visible without recreating the container. |
 | `ATHENA_MASTER_KEY` | none | Alternative: comma-separated base64 keys in an env var (changes need a restart). If both are set, Athena refuses to start. |
 | `ATHENA_BASE_URL` | none (required) | Public URL, e.g. `https://athena.example.com`. Used for Origin checks and generated snippets. |
-| `ATHENA_TRUSTED_PROXIES` | none | CIDRs whose `X-Forwarded-For` is trusted (the docker network kamal-proxy is on). If empty, the TCP peer address is used. |
+| `ATHENA_TRUSTED_PROXIES` | none | CIDRs (or addresses) whose `X-Forwarded-For` is trusted. If empty, the TCP peer address is used. **Required behind any reverse proxy**, otherwise all clients share the proxy's IP (login lockout hits everyone, token IP allow-lists break, audit IPs are useless). Typical values: `172.16.0.0/12` for a proxy on a docker network (kamal-proxy, a compose Caddy service, or a host proxy reaching the container through the docker gateway), or the host proxy's own address. Athena logs a one-time warning when it receives `X-Forwarded-For` while this is empty. |
 | `ATHENA_AUDIT_RETENTION_DAYS` | `365` | Audit entries older than this are deleted daily |
 | `ATHENA_SESSION_IDLE` | `30m` | Session idle timeout |
 | `ATHENA_SESSION_MAX` | `12h` | Session absolute lifetime |
