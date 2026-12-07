@@ -38,8 +38,9 @@ type view struct {
 	Version string
 	Data    any // page-specific data
 
-	// Sidebar (only when Authed): every project, and the names in the request
-	// path ({project}, {env}) so the sidebar and tabs can highlight them.
+	// Projects fills the sidebar (full authenticated pages only). CurProject
+	// and CurEnv are the names in the request path ({project}, {env}) so the
+	// sidebar and tabs can highlight them.
 	Projects   []vault.Project
 	CurProject string
 	CurEnv     string
@@ -122,29 +123,39 @@ func (s *server) view(r *http.Request, data any) view {
 		CurProject: r.PathValue("project"),
 		CurEnv:     r.PathValue("env"),
 	}
-	if v.Authed {
-		projects, err := s.app.Vault.ListProjects(r.Context())
-		if err != nil {
-			log.Printf("web: list projects for sidebar: %v", err)
-		}
-		v.Projects = projects
-	}
 	return v
 }
 
 // render writes page with status: the full layout normally, or only the
 // page's "content" block for htmx requests (HX-Request: true).
 func (s *server) render(w http.ResponseWriter, r *http.Request, status int, page string, data any) {
+	s.renderPage(w, r, status, page, data, nil)
+}
+
+// renderPage is render for a caller that already holds the project list:
+// projects fills the sidebar instead of a fresh query (nil: query it). Only
+// the full layout shows the sidebar, so htmx renders never load it.
+func (s *server) renderPage(w http.ResponseWriter, r *http.Request, status int, page string, data any, projects []vault.Project) {
 	t, ok := s.pages.pages[page]
 	if !ok {
 		serverError(w, "render", fmt.Errorf("unknown page %q", page))
 		return
 	}
-	name := "layout"
-	if isHTMX(r) {
-		name = "content"
+	v := s.view(r, data)
+	name := "content"
+	if !isHTMX(r) {
+		name = "layout"
+		if v.Authed {
+			v.Projects = projects
+			if v.Projects == nil {
+				var err error
+				if v.Projects, err = s.app.Vault.ListProjects(r.Context()); err != nil {
+					log.Printf("web: list projects for sidebar: %v", err)
+				}
+			}
+		}
 	}
-	s.execute(w, t, status, name, s.view(r, data))
+	s.execute(w, t, status, name, v)
 }
 
 // renderFragment writes a shared template (a partial or dialog {{define}})

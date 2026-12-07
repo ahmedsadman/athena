@@ -137,7 +137,7 @@ func (s *server) home(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(projects) == 0 {
-		s.render(w, r, http.StatusOK, "empty", nil)
+		s.renderPage(w, r, http.StatusOK, "empty", nil, []vault.Project{})
 		return
 	}
 	s.redirectToFirstEnv(w, r, projects[0])
