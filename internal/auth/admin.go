@@ -271,9 +271,12 @@ func (a *Admin) checkSecondFactor(ctx context.Context, code string) (usedRecover
 }
 
 // TOTPEnabled reports whether two-factor login is on.
-func (a *Admin) TOTPEnabled(ctx context.Context) (bool, error) {
+func (a *Admin) TOTPEnabled(ctx context.Context) (bool, error) { return totpEnabled(ctx, a.st.DB) }
+
+// totpEnabled reads the two-factor flag through q (the DB or a transaction).
+func totpEnabled(ctx context.Context, q store.Querier) (bool, error) {
 	var on bool
-	err := a.st.DB.QueryRowContext(ctx, `SELECT totp_enabled FROM admin WHERE id = 1`).Scan(&on)
+	err := q.QueryRowContext(ctx, `SELECT totp_enabled FROM admin WHERE id = 1`).Scan(&on)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, ErrNotSetUp
 	}
@@ -303,11 +306,7 @@ func replaceRecoveryCodes(ctx context.Context, tx *sql.Tx) ([]string, error) {
 func (a *Admin) EnableTOTP(ctx context.Context, secret, code string) ([]string, error) {
 	var codes []string
 	err := a.st.WithTx(ctx, func(tx *sql.Tx) error {
-		var enabled bool
-		err := tx.QueryRowContext(ctx, `SELECT totp_enabled FROM admin WHERE id = 1`).Scan(&enabled)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNotSetUp
-		}
+		enabled, err := totpEnabled(ctx, tx)
 		if err != nil {
 			return err
 		}
@@ -374,11 +373,7 @@ func (a *Admin) ForceDisableTOTP(ctx context.Context) error { return a.disableTO
 func (a *Admin) RegenerateRecoveryCodes(ctx context.Context) ([]string, error) {
 	var codes []string
 	err := a.st.WithTx(ctx, func(tx *sql.Tx) error {
-		var enabled bool
-		err := tx.QueryRowContext(ctx, `SELECT totp_enabled FROM admin WHERE id = 1`).Scan(&enabled)
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNotSetUp
-		}
+		enabled, err := totpEnabled(ctx, tx)
 		if err != nil {
 			return err
 		}
