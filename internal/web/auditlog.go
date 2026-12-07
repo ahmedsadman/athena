@@ -1,10 +1,14 @@
 package web
 
 import (
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"slices"
+	"sort"
 	"strconv"
+	"strings"
 
 	"athena/internal/audit"
 )
@@ -24,6 +28,7 @@ var areaLabels = map[string]string{
 
 type auditRow struct {
 	When, Who, Event, Target, IP string
+	Meta                         string // compact "k=v · k=v" rendering of Meta
 	Failure                      bool
 }
 
@@ -57,6 +62,52 @@ func auditTarget(r audit.Record) string {
 		return r.Project
 	}
 	return "—"
+}
+
+// auditMetaMaxValue caps each rendered Meta value (in runes).
+const auditMetaMaxValue = 80
+
+func metaValue(v any) string {
+	switch x := v.(type) {
+	case nil:
+		return ""
+	case string:
+		return x
+	case float64:
+		return strconv.FormatFloat(x, 'f', -1, 64)
+	case []any:
+		parts := make([]string, len(x))
+		for i, el := range x {
+			parts[i] = metaValue(el)
+		}
+		return strings.Join(parts, ", ")
+	case []string:
+		return strings.Join(x, ", ")
+	case map[string]any:
+		if b, err := json.Marshal(x); err == nil {
+			return string(b)
+		}
+	}
+	return fmt.Sprint(v)
+}
+
+// auditMeta renders Meta as sorted key=value pairs. Meta never holds secret
+// values by construction; html/template escapes the result.
+func auditMeta(m map[string]any) string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		v := []rune(metaValue(m[k]))
+		if len(v) > auditMetaMaxValue {
+			v = append(v[:auditMetaMaxValue-1], '…')
+		}
+		parts = append(parts, k+"="+string(v))
+	}
+	return strings.Join(parts, " · ")
 }
 
 func auditURL(project, area string, page int) string {
@@ -113,7 +164,7 @@ func (s *server) auditLog(w http.ResponseWriter, r *http.Request) {
 		}
 		data.Rows = append(data.Rows, auditRow{
 			When: rec.TS.UTC().Format(auditTimeFmt), Who: auditWho(rec), Event: ev,
-			Target: auditTarget(rec), IP: rec.IP, Failure: audit.IsFailure(rec.Event),
+			Target: auditTarget(rec), IP: rec.IP, Failure: audit.IsFailure(rec.Event), Meta: auditMeta(rec.Meta),
 		})
 	}
 	if page > 1 {

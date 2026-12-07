@@ -447,3 +447,11 @@ func TestTokensPageShowsRenamedEnvironment(t *testing.T) {
 		t.Fatalf("revoke audit: %+v", ev)
 	}
 }
+
+func TestTokenCreatedAuditHasName(t *testing.T) {
+	e, c := secretsEnv(t)
+	createToken(t, e, c, "gh-deploy")
+	if ev := e.lastAudit(t); ev.Event != audit.TokenCreated || ev.Meta["name"] != "gh-deploy" {
+		t.Fatalf("audit: %+v", ev)
+	}
+}

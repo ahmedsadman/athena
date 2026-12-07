@@ -221,6 +221,8 @@ h1, h2, h3 { margin: 0; }
 .table tr.editing { background: var(--bg-subtle); }
 .table tr.failure { background: var(--danger-bg); }
 .table tr.failure .event { color: var(--danger); }
+.audit-meta { font-size: 12px; overflow-wrap: anywhere; }
+.table tr.failure .event .audit-meta { color: var(--muted); }
 .table tr.dim { opacity: .6; }
 .table .col-check { width: 28px; }
 .table .col-key { width: 30%; }

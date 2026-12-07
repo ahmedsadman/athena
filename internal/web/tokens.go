@@ -246,7 +246,7 @@ func (s *server) createToken(w http.ResponseWriter, r *http.Request) {
 		expires = exp.Format(time.RFC3339)
 	}
 	s.audit(r, audit.Entry{Event: audit.TokenCreated, Project: projName, Environment: envName,
-		Detail: tok.DisplayPrefix, Meta: map[string]any{"env": label, "expires": expires}})
+		Detail: tok.DisplayPrefix, Meta: map[string]any{"name": tok.Name, "env": label, "expires": expires}})
 	s.renderTokens(w, r, &revealedToken{ID: tok.ID, Plaintext: plain})
 }
 

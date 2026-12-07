@@ -30,7 +30,7 @@
   <tr data-audit-row{{if .Failure}} class="failure"{{end}}>
     <td class="muted">{{.When}}</td>
     <td>{{.Who}}</td>
-    <td class="event">{{.Event}}</td>
+    <td class="event">{{.Event}}{{if .Meta}}<div class="audit-meta muted">{{.Meta}}</div>{{end}}</td>
     <td>{{if eq .Target "—"}}<span class="muted">—</span>{{else}}<code>{{.Target}}</code>{{end}}</td>
     <td class="muted">{{.IP}}</td>
   </tr>
