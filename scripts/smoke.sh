@@ -37,7 +37,7 @@ docker run --rm -v "$TMP:/work" alpine:3 sh -c \
 
 echo "== starting container"
 CID="$(docker run -d --name "$NAME" \
-  --read-only --cap-drop ALL --security-opt no-new-privileges \
+  --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
   -p 127.0.0.1::8080 \
   -e ATHENA_BASE_URL=http://localhost \
   -e ATHENA_INSECURE_COOKIES=true \
@@ -66,6 +66,23 @@ if echo "$hdrs" | grep -qi '^content-security-policy:'; then pass "/login has CS
 
 code="$(curl -s -o /dev/null -w '%{http_code}' "$BASE/api/secrets" || true)"
 if [ "$code" = "401" ]; then pass "/api/secrets unauthenticated 401"; else fail "/api/secrets unauthenticated 401 (got $code)"; fi
+
+# Write paths inside the read-only container: log in, create a project, back up.
+JAR="$TMP/cookies.txt"
+code="$(curl -s -o /dev/null -w '%{http_code}' -c "$JAR" -b "$JAR" \
+  -H 'Origin: http://localhost' --data-urlencode 'password=smoke-test-password-123' "$BASE/login" || true)"
+if [ "$code" = "303" ] && grep -q athena_session "$JAR"; then pass "login"; else fail "login (got $code)"; fi
+
+csrf="$(curl -fsS -b "$JAR" "$BASE/" | sed -n 's/.*<meta name="csrf-token" content="\([^"]*\)">.*/\1/p' | head -n1 || true)"
+code="$(curl -s -o /dev/null -w '%{http_code}' -b "$JAR" -H 'Origin: http://localhost' \
+  --data-urlencode "csrf_token=$csrf" --data-urlencode 'name=smoke' --data-urlencode 'environments=dev' \
+  "$BASE/projects" || true)"
+if [ -n "$csrf" ] && [ "$code" = "303" ] && curl -fsSL -b "$JAR" "$BASE/projects/smoke" | grep -q 'smoke'; then
+  pass "create project"; else fail "create project (got $code)"; fi
+
+if docker exec "$CID" athena backup /data/smoke-backup.db &&
+  docker run --rm -v "$TMP/data:/d:ro" alpine:3 test -s /d/smoke-backup.db; then
+  pass "backup"; else fail "backup"; fi
 
 if ver="$(docker exec "$CID" athena version)" && echo "$ver" | grep -q smoke; then
   pass "version ($ver)"; else fail "version (${ver:-none})"; fi
