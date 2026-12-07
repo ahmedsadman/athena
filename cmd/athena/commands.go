@@ -39,7 +39,7 @@ func runBackup(ctx context.Context, a *app.App, dest string) error {
 	// Create the destination exclusively with 0600 first: this atomically
 	// refuses existing files and symlinks, and the data is never readable by
 	// others while it is written.
-	f, err := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	f, err := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600) //nolint:gosec // dest is the operator-supplied CLI argument, not remote input
 	switch {
 	case errors.Is(err, os.ErrExist):
 		return fmt.Errorf("%s already exists; refusing to overwrite", dest)
@@ -52,16 +52,16 @@ func runBackup(ctx context.Context, a *app.App, dest string) error {
 	ok := false
 	defer func() {
 		if !ok {
-			os.Remove(dest)
+			os.Remove(dest) //nolint:gosec // operator-supplied CLI path
 		}
 	}()
 	if _, err := a.Store.DB.ExecContext(ctx, "VACUUM INTO ?", dest); err != nil {
 		return fmt.Errorf("backup to %s: %w", dest, err)
 	}
-	if err := os.Chmod(dest, 0o600); err != nil {
+	if err := os.Chmod(dest, 0o600); err != nil { //nolint:gosec // operator-supplied CLI path
 		return err
 	}
-	if fi, serr := os.Stat(dest); serr != nil || fi.Mode().Perm() != 0o600 {
+	if fi, serr := os.Stat(dest); serr != nil || fi.Mode().Perm() != 0o600 { //nolint:gosec // operator-supplied CLI path
 		return fmt.Errorf("backup %s does not have mode 0600", dest)
 	}
 	ok = true // the backup is complete; keep it even if the audit write fails

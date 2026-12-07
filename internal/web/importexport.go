@@ -76,7 +76,7 @@ func (s *server) importForm(w http.ResponseWriter, r *http.Request) {
 // uploadedText returns the import text and its source label. A non-empty file
 // wins over the textarea. status is non-zero when the request must be refused.
 func uploadedText(r *http.Request) (data []byte, source string, status int, msg string) {
-	if err := r.ParseMultipartForm(1 << 20); err != nil && !errors.Is(err, http.ErrNotMultipart) {
+	if err := r.ParseMultipartForm(1 << 20); err != nil && !errors.Is(err, http.ErrNotMultipart) { //nolint:gosec // request body is capped by http.MaxBytesReader in the route middleware
 		var mbe *http.MaxBytesError
 		if errors.As(err, &mbe) {
 			return nil, "", http.StatusUnprocessableEntity, "The file is too large (max 1 MiB)."

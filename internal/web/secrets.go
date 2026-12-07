@@ -265,7 +265,7 @@ func (s *server) secretCopy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	_, _ = w.Write([]byte(v))
+	_, _ = w.Write([]byte(v)) //nolint:gosec // served as text/plain (with nosniff), the decrypted secret itself
 }
 
 func (s *server) secretEdit(w http.ResponseWriter, r *http.Request) {

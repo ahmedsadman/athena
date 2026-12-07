@@ -240,6 +240,7 @@ func (v *Vault) deleteScope(ctx context.Context, projectID int64, envID *int64, 
 			return err
 		}
 		upd := append([]any{v.ts()}, args...)
+		//nolint:gosec // scope is a fixed SQL fragment from envScope; values are bound as args
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE tokens SET revoked_at=?, revoke_reason='environment deleted',
 			 env_label=(SELECT p.name||'/'||e.name FROM environments e JOIN projects p ON p.id=e.project_id WHERE e.id=tokens.environment_id)

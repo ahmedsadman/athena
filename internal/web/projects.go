@@ -54,7 +54,7 @@ func redirect(w http.ResponseWriter, r *http.Request, loc string) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	http.Redirect(w, r, loc, http.StatusSeeOther)
+	http.Redirect(w, r, loc, http.StatusSeeOther) //nolint:gosec // loc is built by the server from escaped path segments, never from a request URL
 }
 
 func serverError(w http.ResponseWriter, what string, err error) {

@@ -1,0 +1,28 @@
+version: "2"
+run:
+  timeout: 5m
+linters:
+  default: none
+  enable:
+    - govet
+    - staticcheck
+    - errcheck
+    - gosec
+    - ineffassign
+    - unused
+    - misspell
+  exclusions:
+    presets:
+      # Ignoring errors from Close, fmt.Fprint*, os.Remove etc. is the
+      # accepted convention for best-effort cleanup and CLI output.
+      - std-error-handling
+    rules:
+      # Tests build fixtures with fixed paths, fake binaries and loopback
+      # servers on purpose; gosec's rules about file/exec/server hardening and
+      # unchecked helper errors do not apply to throwaway test code.
+      - path: _test\.go
+        linters: [gosec, errcheck]
+      # G104 (unhandled errors) duplicates errcheck, which is enabled and has
+      # the std-error-handling preset above; one policy, not two.
+      - linters: [gosec]
+        text: "G104:"

@@ -108,7 +108,7 @@ func (s *server) checkOrigin(next http.Handler) http.Handler {
 
 // setSessionCookie writes the session cookie; maxAge < 0 deletes it.
 func (s *server) setSessionCookie(w http.ResponseWriter, value string, maxAge int) {
-	http.SetCookie(w, &http.Cookie{
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // Secure follows config (off only with ATHENA_INSECURE_COOKIES for local HTTP)
 		Name:     s.cookieName,
 		Value:    value,
 		Path:     "/",

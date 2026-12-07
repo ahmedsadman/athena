@@ -240,7 +240,7 @@ func TestCopyIntoEmptyOnly(t *testing.T) {
 	if resp, _ := e.get(t, c, "/projects/billing-api/envs/prod/copy"); resp.StatusCode != http.StatusOK {
 		t.Fatalf("empty: %d", resp.StatusCode)
 	}
-	resp, body := e.get(t, c, "/projects/billing-api/envs/prod/copy")
+	_, body := e.get(t, c, "/projects/billing-api/envs/prod/copy")
 	if !strings.Contains(body, `value="billing-api/dev"`) || strings.Contains(body, `value="billing-api/prod"`) {
 		t.Fatalf("options %q", body)
 	}
@@ -253,7 +253,7 @@ func TestCopyIntoEmptyOnly(t *testing.T) {
 	if resp, _ := e.post(t, c, "/projects/billing-api/envs/prod/copy", url.Values{"from": {"nope/x"}}); resp.StatusCode != http.StatusUnprocessableEntity {
 		t.Fatalf("bad source: %d", resp.StatusCode)
 	}
-	resp, body = e.post(t, c, "/projects/billing-api/envs/prod/copy", url.Values{"from": {"billing-api/dev"}})
+	resp, body := e.post(t, c, "/projects/billing-api/envs/prod/copy", url.Values{"from": {"billing-api/dev"}})
 	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/projects/billing-api/envs/prod" {
 		t.Fatalf("copy: %d %q", resp.StatusCode, body)
 	}

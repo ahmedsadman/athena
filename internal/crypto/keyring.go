@@ -73,7 +73,7 @@ func newKeyring(load func() (string, error), parse func(string) ([]*MasterKey, e
 // NewFileKeyring loads a keyring file immediately; Reload re-reads it.
 func NewFileKeyring(path string) (*Keyring, error) {
 	return newKeyring(func() (string, error) {
-		b, err := os.ReadFile(path)
+		b, err := os.ReadFile(path) //nolint:gosec // path comes from operator configuration
 		if err != nil {
 			return "", fmt.Errorf("read keyring: %w", err)
 		}
