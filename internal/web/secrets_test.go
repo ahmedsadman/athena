@@ -339,3 +339,31 @@ func TestRevealRoutesRejectGET(t *testing.T) {
 		}
 	}
 }
+
+// The copy button's fetch sends HX-Request so an expired session yields
+// 401 + HX-Redirect instead of a followed redirect to the login page HTML
+// (which the browser would otherwise write to the clipboard).
+func TestCopyWithoutSessionHTMXIs401(t *testing.T) {
+	e, c := secretsEnv(t)
+	addSecret(t, e, c, "API_KEY", "sk_live_abc")
+	req, err := http.NewRequest(http.MethodPost, e.srv.URL+secP+"/secrets/API_KEY/copy", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Origin", e.srv.URL)
+	req.Header.Set("HX-Request", "true")
+	req.Header.Set("X-CSRF-Token", "stale")
+	resp, body := e.do(t, http.DefaultClient, req) // follows redirects, no cookies
+	if resp.StatusCode != http.StatusUnauthorized || resp.Header.Get("HX-Redirect") != "/login" {
+		t.Fatalf("status %d HX-Redirect %q", resp.StatusCode, resp.Header.Get("HX-Redirect"))
+	}
+	if strings.Contains(body, "<html") || strings.Contains(body, "sk_live_abc") {
+		t.Fatalf("unexpected body %q", body)
+	}
+	_, js := e.get(t, c, "/static/app.js")
+	for _, want := range []string{`"HX-Request": "true"`, `redirect: "manual"`, `"text/plain"`} {
+		if !strings.Contains(js, want) {
+			t.Errorf("app.js copy fetch lacks %s", want)
+		}
+	}
+}
