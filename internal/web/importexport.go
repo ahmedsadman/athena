@@ -300,24 +300,12 @@ func (s *server) copyTarget(w http.ResponseWriter, r *http.Request) (vault.Proje
 }
 
 func (s *server) renderCopy(w http.ResponseWriter, r *http.Request, status int, p vault.Project, env vault.Environment, msg string) {
-	projects, err := s.app.Vault.ListProjects(r.Context())
+	opts, err := s.envLabels(r.Context(), env.ID)
 	if err != nil {
-		serverError(w, "list projects", err)
+		serverError(w, "list environments", err)
 		return
 	}
-	d := copyDialog{Action: envPath(p.Name, env.Name) + "/copy", Error: msg}
-	for _, op := range projects {
-		envs, err := s.app.Vault.ListEnvironments(r.Context(), op.ID)
-		if err != nil {
-			serverError(w, "list environments", err)
-			return
-		}
-		for _, oe := range envs {
-			if oe.ID != env.ID {
-				d.Options = append(d.Options, op.Name+"/"+oe.Name)
-			}
-		}
-	}
+	d := copyDialog{Action: envPath(p.Name, env.Name) + "/copy", Options: opts, Error: msg}
 	s.renderFragment(w, r, status, "dialog_copy_env", d)
 }
 
@@ -340,7 +328,7 @@ func (s *server) copyEnv(w http.ResponseWriter, r *http.Request) {
 		s.renderCopy(w, r, http.StatusUnprocessableEntity, p, env, "Choose an environment to copy from.")
 		return
 	}
-	src, err := s.lookupEnv(r, pn, en)
+	_, src, err := s.envByNames(r.Context(), pn, en)
 	if errors.Is(err, vault.ErrNotFound) || (err == nil && src.ID == env.ID) {
 		s.renderCopy(w, r, http.StatusUnprocessableEntity, p, env, "Choose an environment to copy from.")
 		return
@@ -360,14 +348,6 @@ func (s *server) copyEnv(w http.ResponseWriter, r *http.Request) {
 	s.audit(r, audit.Entry{Event: audit.EnvironmentCopied, Project: p.Name, Environment: env.Name,
 		Meta: map[string]any{"from": from}})
 	redirect(w, r, envPath(p.Name, env.Name))
-}
-
-func (s *server) lookupEnv(r *http.Request, project, env string) (vault.Environment, error) {
-	p, err := s.app.Vault.ProjectByName(r.Context(), project)
-	if err != nil {
-		return vault.Environment{}, err
-	}
-	return s.app.Vault.EnvironmentByName(r.Context(), p.ID, env)
 }
 
 func (s *server) registerImportRoutes(mux *http.ServeMux) {
