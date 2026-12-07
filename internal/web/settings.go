@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"athena/internal/audit"
@@ -25,6 +26,8 @@ const (
 	msgNotAvailable   = "That is not an available key. Reload the keyring and try again."
 	msgAmbiguous      = "More than one unused key. Remove extras before rotating."
 	msgAlreadyActive  = "That key is already active."
+	msgTOTPAlreadyOn  = "Two-factor authentication is already on."
+	msgTOTPOff        = "Two-factor authentication is off."
 	retiredAuditLimit = 500 // system audit records scanned for past rotations
 )
 
@@ -84,8 +87,10 @@ func (s *server) registerSettingsRoutes(mux *http.ServeMux) {
 	s.handle(mux, "POST /settings/keyring/rotate", s.settingsKeyringRotate)
 }
 
-// settingsData loads the current state of every settings panel.
-func (s *server) settingsData(r *http.Request) (settingsPage, error) {
+// settingsData loads the current state of every settings panel. extraRetired
+// is the short ID of a key to report as retired regardless of the audit log
+// ("" for none).
+func (s *server) settingsData(r *http.Request, extraRetired string) (settingsPage, error) {
 	ctx := r.Context()
 	var p settingsPage
 	var err error
@@ -113,11 +118,11 @@ func (s *server) settingsData(r *http.Request) (settingsPage, error) {
 		}
 		p.Sessions = append(p.Sessions, row)
 	}
-	p.Key, err = s.keyPanel(ctx)
+	p.Key, err = s.keyPanel(ctx, extraRetired)
 	return p, err
 }
 
-func (s *server) keyPanel(ctx context.Context) (keyPanel, error) {
+func (s *server) keyPanel(ctx context.Context, extraRetired string) (keyPanel, error) {
 	kp := keyPanel{EnvMode: s.app.Cfg.UsesEnvKey(), KeyFile: s.app.Cfg.MasterKeyFile}
 	ks, err := s.app.Vault.KeyringStatus(ctx)
 	var missing *store.ActiveKeyMissingError
@@ -130,7 +135,10 @@ func (s *server) keyPanel(ctx context.Context) (keyPanel, error) {
 	}
 	kp.Active = ks.Active.ShortID()
 	kp.Ambiguous = len(ks.Unused) > 1
-	retired := s.retiredKeys(ctx)
+	if len(ks.Unused) == 0 {
+		return kp, nil
+	}
+	retired := s.retiredKeys(ctx, extraRetired)
 	for _, k := range ks.Unused {
 		if retired[k.ShortID()] {
 			kp.Retired = append(kp.Retired, k.ShortID())
@@ -142,10 +150,14 @@ func (s *server) keyPanel(ctx context.Context) (keyPanel, error) {
 }
 
 // retiredKeys returns the short IDs of keys rotated away from, according to
-// the audit log, so a leftover old key is reported as "no longer used" rather
-// than offered as a rotation target. Best effort: on error nothing is retired.
-func (s *server) retiredKeys(ctx context.Context) map[string]bool {
+// the audit log, plus extra (if not ""), so a leftover old key is reported as
+// "no longer used" rather than offered as a rotation target. Best effort: on
+// error only extra is retired.
+func (s *server) retiredKeys(ctx context.Context, extra string) map[string]bool {
 	out := map[string]bool{}
+	if extra != "" {
+		out[extra] = true
+	}
 	recs, _, err := s.app.Audit.List(ctx, audit.Filter{Area: "system", Limit: retiredAuditLimit})
 	if err != nil {
 		log.Printf("web: read rotation history: %v", err)
@@ -173,13 +185,42 @@ func (s *server) renderSettings(w http.ResponseWriter, r *http.Request, status i
 
 // loadSettings is settingsData that writes a 500 on failure.
 func (s *server) loadSettings(w http.ResponseWriter, r *http.Request) (settingsPage, bool) {
-	p, err := s.settingsData(r)
+	p, err := s.settingsData(r, "")
 	if err != nil {
 		serverError(w, "load settings", err)
 		return p, false
 	}
 	return p, true
 }
+
+// settingsReply reloads the settings page, applies set (a panel message and
+// any one-off data) and renders it with status.
+func (s *server) settingsReply(w http.ResponseWriter, r *http.Request, status int, set func(*settingsPage)) {
+	p, ok := s.loadSettings(w, r)
+	if !ok {
+		return
+	}
+	set(&p)
+	s.renderSettings(w, r, status, p)
+}
+
+// settingsFlash is settingsReply that puts msg in the panel picked by at: as
+// an error for status >= 400, as a success otherwise.
+func (s *server) settingsFlash(w http.ResponseWriter, r *http.Request, status int, at func(*settingsPage) *flash, msg string) {
+	s.settingsReply(w, r, status, func(p *settingsPage) {
+		if f := at(p); status >= 400 {
+			f.Err = msg
+		} else {
+			f.OK = msg
+		}
+	})
+}
+
+// Panel selectors for settingsFlash.
+func passwordFlash(p *settingsPage) *flash { return &p.Password }
+func twoFAFlash(p *settingsPage) *flash    { return &p.TwoFA.Msg }
+func sessionsFlash(p *settingsPage) *flash { return &p.SessionsMsg }
+func keyFlash(p *settingsPage) *flash      { return &p.Key.Msg }
 
 func (s *server) settingsGet(w http.ResponseWriter, r *http.Request) {
 	if p, ok := s.loadSettings(w, r); ok {
@@ -207,41 +248,32 @@ func (s *server) reauth(r *http.Request) (int, string, error) {
 }
 
 func (s *server) settingsPassword(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
 	current, next, confirm := r.PostFormValue("current"), r.PostFormValue("new"), r.PostFormValue("confirm")
-	status, msg := 0, ""
-	var ve *validate.Error
 	if next != confirm {
-		status, msg = http.StatusUnprocessableEntity, "The new passwords don't match."
-	} else if err := auth.ValidatePassword(next); errors.As(err, &ve) {
-		status, msg = http.StatusUnprocessableEntity, ve.Msg
-	} else {
-		var err error
-		status, msg, err = s.settingsGuarded(r, func() error {
-			return s.app.Admin.ChangePassword(ctx, current, next, sessionFrom(r).IDHash)
-		})
-		if err != nil {
-			serverError(w, "change password", err)
-			return
-		}
-		if status == http.StatusUnauthorized {
-			msg = msgWrongCurrent
-		}
-	}
-	if status == 0 {
-		s.audit(r, audit.Entry{Event: audit.PasswordChanged})
-	}
-	p, ok := s.loadSettings(w, r)
-	if !ok {
+		s.settingsFlash(w, r, http.StatusUnprocessableEntity, passwordFlash, "The new passwords don't match.")
 		return
+	}
+	var ve *validate.Error
+	if err := auth.ValidatePassword(next); errors.As(err, &ve) {
+		s.settingsFlash(w, r, http.StatusUnprocessableEntity, passwordFlash, ve.Msg)
+		return
+	}
+	status, msg, err := s.settingsGuarded(r, func() error {
+		return s.app.Admin.ChangePassword(r.Context(), current, next, sessionFrom(r).IDHash)
+	})
+	if err != nil {
+		serverError(w, "change password", err)
+		return
+	}
+	if status == http.StatusUnauthorized {
+		msg = msgWrongCurrent
 	}
 	if status != 0 {
-		p.Password.Err = msg
-		s.renderSettings(w, r, status, p)
+		s.settingsFlash(w, r, status, passwordFlash, msg)
 		return
 	}
-	p.Password.OK = "Password updated. Every other session was logged out."
-	s.renderSettings(w, r, http.StatusOK, p)
+	s.audit(r, audit.Entry{Event: audit.PasswordChanged})
+	s.settingsFlash(w, r, http.StatusOK, passwordFlash, "Password updated. Every other session was logged out.")
 }
 
 // groupSecret formats a base32 secret in groups of four for manual entry.
@@ -287,7 +319,7 @@ func (s *server) settings2FABegin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if p.TwoFA.Enabled {
-		p.TwoFA.Msg.Err = "Two-factor authentication is already on."
+		p.TwoFA.Msg.Err = msgTOTPAlreadyOn
 		s.renderSettings(w, r, http.StatusConflict, p)
 		return
 	}
@@ -308,83 +340,60 @@ func (s *server) settings2FAEnable(w http.ResponseWriter, r *http.Request) {
 	owner, id := sessionFrom(r).IDHash, r.PostFormValue("id")
 	secret, found := s.totp.Get(owner, id)
 	if !found {
-		p, ok := s.loadSettings(w, r)
-		if !ok {
-			return
-		}
-		p.TwoFA.Msg.Err = msgSetupExpired
-		s.renderSettings(w, r, http.StatusNotFound, p)
+		s.settingsFlash(w, r, http.StatusNotFound, twoFAFlash, msgSetupExpired)
 		return
 	}
 	codes, err := s.app.Admin.EnableTOTP(r.Context(), secret, r.PostFormValue("code"))
-	status := http.StatusOK
 	switch {
 	case errors.Is(err, auth.ErrInvalidCredentials):
-		status = http.StatusUnprocessableEntity
-	case errors.Is(err, auth.ErrTOTPAlreadyEnabled):
-		s.totp.Delete(owner, id)
-		status = http.StatusConflict
-	case err != nil:
-		serverError(w, "enable totp", err)
-		return
-	default:
-		s.totp.Delete(owner, id)
-		s.audit(r, audit.Entry{Event: audit.TOTPEnabled})
-	}
-	p, ok := s.loadSettings(w, r)
-	if !ok {
-		return
-	}
-	switch status {
-	case http.StatusUnprocessableEntity:
-		if p.TwoFA.Enrol, err = enrolment(id, secret); err != nil {
+		enrol, err := enrolment(id, secret)
+		if err != nil {
 			serverError(w, "totp qr", err)
 			return
 		}
-		p.TwoFA.Enrol.Err = "That code didn't match. Enter the current code from your app."
-	case http.StatusConflict:
-		p.TwoFA.Msg.Err = "Two-factor authentication is already on."
+		enrol.Err = "That code didn't match. Enter the current code from your app."
+		s.settingsReply(w, r, http.StatusUnprocessableEntity, func(p *settingsPage) { p.TwoFA.Enrol = enrol })
+	case errors.Is(err, auth.ErrTOTPAlreadyEnabled):
+		s.totp.Delete(owner, id)
+		s.settingsFlash(w, r, http.StatusConflict, twoFAFlash, msgTOTPAlreadyOn)
+	case err != nil:
+		serverError(w, "enable totp", err)
 	default:
-		p.TwoFA.Codes = codes
-		p.TwoFA.Msg.OK = "Two-factor authentication is on."
+		s.totp.Delete(owner, id)
+		s.audit(r, audit.Entry{Event: audit.TOTPEnabled})
+		s.settingsReply(w, r, http.StatusOK, func(p *settingsPage) {
+			p.TwoFA.Codes = codes
+			p.TwoFA.Msg.OK = "Two-factor authentication is on."
+		})
 	}
-	s.renderSettings(w, r, status, p)
 }
 
 func (s *server) settings2FADisable(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	on, err := s.app.Admin.TOTPEnabled(ctx)
+	on, err := s.app.Admin.TOTPEnabled(r.Context())
 	if err != nil {
 		serverError(w, "totp state", err)
 		return
 	}
-	status, msg := http.StatusConflict, "Two-factor authentication is already off."
-	if on {
-		// reauth checks the password and a TOTP or recovery code (auditing a
-		// used recovery code), which is exactly what Admin.DisableTOTP checks.
-		status, msg, err = s.reauth(r)
-		if err == nil && status == 0 {
-			err = s.app.Admin.ForceDisableTOTP(ctx)
-		}
-		if err != nil {
-			serverError(w, "disable totp", err)
-			return
-		}
-		if status == 0 {
-			s.audit(r, audit.Entry{Event: audit.TOTPDisabled})
-		}
+	if !on {
+		s.settingsFlash(w, r, http.StatusConflict, twoFAFlash, "Two-factor authentication is already off.")
+		return
 	}
-	p, ok := s.loadSettings(w, r)
-	if !ok {
+	// reauth checks the password and a TOTP or recovery code (auditing a used
+	// recovery code), which is exactly what Admin.DisableTOTP checks.
+	status, msg, err := s.reauth(r)
+	if err == nil && status == 0 {
+		err = s.app.Admin.ForceDisableTOTP(r.Context())
+	}
+	if err != nil {
+		serverError(w, "disable totp", err)
 		return
 	}
 	if status != 0 {
-		p.TwoFA.Msg.Err = msg
-		s.renderSettings(w, r, status, p)
+		s.settingsFlash(w, r, status, twoFAFlash, msg)
 		return
 	}
-	p.TwoFA.Msg.OK = "Two-factor authentication is off."
-	s.renderSettings(w, r, http.StatusOK, p)
+	s.audit(r, audit.Entry{Event: audit.TOTPDisabled})
+	s.settingsFlash(w, r, http.StatusOK, twoFAFlash, "Two-factor authentication is off.")
 }
 
 func (s *server) settingsRecoveryCodes(w http.ResponseWriter, r *http.Request) {
@@ -394,80 +403,57 @@ func (s *server) settingsRecoveryCodes(w http.ResponseWriter, r *http.Request) {
 		serverError(w, "totp state", err)
 		return
 	}
-	var codes []string
-	status, msg := http.StatusConflict, "Two-factor authentication is off."
-	if on {
-		status, msg, err = s.reauth(r)
-		if err != nil {
-			serverError(w, "re-authenticate", err)
-			return
-		}
-		if status == 0 {
-			codes, err = s.app.Admin.RegenerateRecoveryCodes(ctx)
-			switch {
-			case errors.Is(err, auth.ErrTOTPNotEnabled):
-				status, msg = http.StatusConflict, "Two-factor authentication is off."
-			case err != nil:
-				serverError(w, "regenerate recovery codes", err)
-				return
-			default:
-				s.audit(r, audit.Entry{Event: audit.RecoveryCodesRegenerated})
-			}
-		}
+	if !on {
+		s.settingsFlash(w, r, http.StatusConflict, twoFAFlash, msgTOTPOff)
+		return
 	}
-	p, ok := s.loadSettings(w, r)
-	if !ok {
+	status, msg, err := s.reauth(r)
+	if err != nil {
+		serverError(w, "re-authenticate", err)
 		return
 	}
 	if status != 0 {
-		p.TwoFA.Msg.Err = msg
-		s.renderSettings(w, r, status, p)
+		s.settingsFlash(w, r, status, twoFAFlash, msg)
 		return
 	}
-	p.TwoFA.Codes = codes
-	p.TwoFA.Msg.OK = "New recovery codes issued. The old ones no longer work."
-	s.renderSettings(w, r, http.StatusOK, p)
+	codes, err := s.app.Admin.RegenerateRecoveryCodes(ctx)
+	switch {
+	case errors.Is(err, auth.ErrTOTPNotEnabled):
+		s.settingsFlash(w, r, http.StatusConflict, twoFAFlash, msgTOTPOff)
+	case err != nil:
+		serverError(w, "regenerate recovery codes", err)
+	default:
+		s.audit(r, audit.Entry{Event: audit.RecoveryCodesRegenerated})
+		s.settingsReply(w, r, http.StatusOK, func(p *settingsPage) {
+			p.TwoFA.Codes = codes
+			p.TwoFA.Msg.OK = "New recovery codes issued. The old ones no longer work."
+		})
+	}
 }
 
 func (s *server) settingsRevokeSession(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	id := r.PathValue("idhash")
-	var status int
-	var msg string
 	if id == sessionFrom(r).IDHash {
-		status, msg = http.StatusBadRequest, "This is your current session. Use Log out to end it."
-	} else {
-		sessions, err := s.app.Sessions.List(ctx)
-		if err != nil {
-			serverError(w, "list sessions", err)
-			return
-		}
-		status, msg = http.StatusNotFound, "That session no longer exists."
-		for _, se := range sessions {
-			if se.IDHash == id {
-				status, msg = http.StatusOK, ""
-				break
-			}
-		}
-		if status == http.StatusOK {
-			if err := s.app.Sessions.Delete(ctx, id); err != nil {
-				serverError(w, "delete session", err)
-				return
-			}
-			// A short prefix identifies the row; the full hash stays out of the log.
-			s.audit(r, audit.Entry{Event: audit.SessionRevoked, Detail: id[:min(8, len(id))]})
-		}
-	}
-	p, ok := s.loadSettings(w, r)
-	if !ok {
+		s.settingsFlash(w, r, http.StatusBadRequest, sessionsFlash, "This is your current session. Use Log out to end it.")
 		return
 	}
-	if status != http.StatusOK {
-		p.SessionsMsg.Err = msg
-	} else {
-		p.SessionsMsg.OK = "Session logged out."
+	sessions, err := s.app.Sessions.List(ctx)
+	if err != nil {
+		serverError(w, "list sessions", err)
+		return
 	}
-	s.renderSettings(w, r, status, p)
+	if !slices.ContainsFunc(sessions, func(se auth.Session) bool { return se.IDHash == id }) {
+		s.settingsFlash(w, r, http.StatusNotFound, sessionsFlash, "That session no longer exists.")
+		return
+	}
+	if err := s.app.Sessions.Delete(ctx, id); err != nil {
+		serverError(w, "delete session", err)
+		return
+	}
+	// A short prefix identifies the row; the full hash stays out of the log.
+	s.audit(r, audit.Entry{Event: audit.SessionRevoked, Detail: id[:min(8, len(id))]})
+	s.settingsFlash(w, r, http.StatusOK, sessionsFlash, "Session logged out.")
 }
 
 // errActiveKeyAbsent refuses a reload whose keys lack the active key.
@@ -502,24 +488,18 @@ func (s *server) settingsKeyringReload(w http.ResponseWriter, r *http.Request) {
 		meta["error"] = "active key missing from keyring"
 	}
 	s.audit(r, audit.Entry{Event: audit.KeyringReloaded, Meta: meta})
-	p, ok := s.loadSettings(w, r)
-	if !ok {
-		return
-	}
 	switch {
 	case errors.As(err, &absent):
-		p.Key.Msg.Err = "Keyring not reloaded: it does not contain the active key " + absent.short +
-			". Put that key back in " + s.keySource() + "."
-		s.renderSettings(w, r, http.StatusUnprocessableEntity, p)
-		return
+		s.settingsFlash(w, r, http.StatusUnprocessableEntity, keyFlash,
+			"Keyring not reloaded: it does not contain the active key "+absent.short+
+				". Put that key back in "+s.keySource()+".")
 	case err != nil:
 		// Keyring errors name line numbers and problems, never key material.
-		p.Key.Msg.Err = "Keyring not reloaded: " + err.Error() + ". Athena keeps using the keys it had."
-		s.renderSettings(w, r, http.StatusUnprocessableEntity, p)
-		return
+		s.settingsFlash(w, r, http.StatusUnprocessableEntity, keyFlash,
+			"Keyring not reloaded: "+err.Error()+". Athena keeps using the keys it had.")
+	default:
+		s.settingsFlash(w, r, http.StatusOK, keyFlash, "Keyring reloaded: "+plural(n, "key")+".")
 	}
-	p.Key.Msg.OK = "Keyring reloaded: " + plural(n, "key") + "."
-	s.renderSettings(w, r, http.StatusOK, p)
 }
 
 // keySource names where the keys live, for messages.
@@ -533,14 +513,7 @@ func (s *server) keySource() string {
 func (s *server) settingsKeyringRotate(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	target := r.PostFormValue("target")
-	fail := func(status int, msg string) {
-		p, ok := s.loadSettings(w, r)
-		if !ok {
-			return
-		}
-		p.Key.Msg.Err = msg
-		s.renderSettings(w, r, status, p)
-	}
+	fail := func(status int, msg string) { s.settingsFlash(w, r, status, keyFlash, msg) }
 
 	ks, err := s.app.Vault.KeyringStatus(ctx)
 	var missing *store.ActiveKeyMissingError
@@ -595,24 +568,12 @@ func (s *server) settingsKeyringRotate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(ar, audit.Entry{Event: audit.MasterKeyRotated, Meta: map[string]any{"from": oldShort, "to": newShort}})
-	p, ok := s.loadSettings(w, r)
-	if !ok {
+	// oldShort is retired explicitly: the warning must show even if the audit
+	// write above failed.
+	p, err := s.settingsData(r, oldShort)
+	if err != nil {
+		serverError(w, "load settings", err)
 		return
-	}
-	// The warning must show even if the audit write above failed.
-	seen := false
-	for _, k := range p.Key.Retired {
-		seen = seen || k == oldShort
-	}
-	if !seen {
-		p.Key.Retired = append(p.Key.Retired, oldShort)
-		kept := p.Key.Available[:0]
-		for _, k := range p.Key.Available {
-			if k.Short != oldShort {
-				kept = append(kept, k)
-			}
-		}
-		p.Key.Available = kept
 	}
 	p.Key.Msg.OK = "Rotated to " + newShort + ". Every value is now encrypted with the new key."
 	s.renderSettings(w, r, http.StatusOK, p)
