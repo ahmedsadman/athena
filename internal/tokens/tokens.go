@@ -249,9 +249,7 @@ func (s *Service) CountActiveForEnvironment(ctx context.Context, envID int64) (i
 	return n, err
 }
 
-type rowScanner interface{ Scan(dest ...any) error }
-
-func scan(r rowScanner) (Token, error) {
+func scan(r store.RowScanner) (Token, error) {
 	var (
 		t                     Token
 		envID, exp, used, rev sql.NullInt64
@@ -268,8 +266,8 @@ func scan(r rowScanner) (Token, error) {
 	if envID.Valid {
 		t.EnvironmentID = &envID.Int64
 	}
-	t.ExpiresAt, t.LastUsedAt, t.RevokedAt = tm(exp), tm(used), tm(rev)
-	t.CreatedAt = time.Unix(created, 0).UTC()
+	t.ExpiresAt, t.LastUsedAt, t.RevokedAt = store.NullTime(exp), store.NullTime(used), store.NullTime(rev)
+	t.CreatedAt = store.Time(created)
 	if cidrs != "" {
 		for _, f := range strings.Split(cidrs, ",") {
 			p, err := netip.ParsePrefix(f)
@@ -280,12 +278,4 @@ func scan(r rowScanner) (Token, error) {
 		}
 	}
 	return t, nil
-}
-
-func tm(n sql.NullInt64) *time.Time {
-	if !n.Valid {
-		return nil
-	}
-	t := time.Unix(n.Int64, 0).UTC()
-	return &t
 }

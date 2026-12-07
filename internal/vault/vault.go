@@ -51,8 +51,6 @@ func New(st *store.Store, ring *crypto.Keyring) *Vault {
 
 func (v *Vault) ts() int64 { return v.now().UTC().Unix() }
 
-func unix(s int64) time.Time { return time.Unix(s, 0).UTC() }
-
 // mapErr translates storage errors to vault sentinel errors.
 func mapErr(err error) error {
 	switch {

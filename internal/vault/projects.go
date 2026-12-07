@@ -31,7 +31,7 @@ func (v *Vault) insertEnv(ctx context.Context, tx *sql.Tx, mk *crypto.MasterKey,
 	if _, err := tx.ExecContext(ctx, `UPDATE environments SET dek_ct=?, dek_nonce=? WHERE id=?`, ct, nonce, id); err != nil {
 		return Environment{}, err
 	}
-	return Environment{ID: id, ProjectID: projectID, Name: name, CreatedAt: unix(now), UpdatedAt: unix(now)}, nil
+	return Environment{ID: id, ProjectID: projectID, Name: name, CreatedAt: store.Time(now), UpdatedAt: store.Time(now)}, nil
 }
 
 func (v *Vault) CreateProject(ctx context.Context, name string, envNames []string) (Project, error) {
@@ -63,7 +63,7 @@ func (v *Vault) CreateProject(ctx context.Context, name string, envNames []strin
 				return err
 			}
 		}
-		p = Project{ID: id, Name: name, CreatedAt: unix(now), UpdatedAt: unix(now)}
+		p = Project{ID: id, Name: name, CreatedAt: store.Time(now), UpdatedAt: store.Time(now)}
 		return nil
 	})
 	if err != nil {
@@ -85,7 +85,7 @@ func (v *Vault) ListProjects(ctx context.Context) ([]Project, error) {
 		if err := rows.Scan(&p.ID, &p.Name, &c, &u); err != nil {
 			return nil, err
 		}
-		p.CreatedAt, p.UpdatedAt = unix(c), unix(u)
+		p.CreatedAt, p.UpdatedAt = store.Time(c), store.Time(u)
 		out = append(out, p)
 	}
 	return out, rows.Err()
@@ -98,7 +98,7 @@ func (v *Vault) ProjectByName(ctx context.Context, name string) (Project, error)
 	if err != nil {
 		return Project{}, mapErr(err)
 	}
-	p.CreatedAt, p.UpdatedAt = unix(c), unix(u)
+	p.CreatedAt, p.UpdatedAt = store.Time(c), store.Time(u)
 	return p, nil
 }
 
@@ -165,13 +165,13 @@ func (v *Vault) CreateEnvironment(ctx context.Context, projectID int64, name str
 
 const envCols = `id,project_id,name,created_at,updated_at`
 
-func scanEnv(s interface{ Scan(...any) error }) (Environment, error) {
+func scanEnv(s store.RowScanner) (Environment, error) {
 	var e Environment
 	var c, u int64
 	if err := s.Scan(&e.ID, &e.ProjectID, &e.Name, &c, &u); err != nil {
 		return Environment{}, err
 	}
-	e.CreatedAt, e.UpdatedAt = unix(c), unix(u)
+	e.CreatedAt, e.UpdatedAt = store.Time(c), store.Time(u)
 	return e, nil
 }
 

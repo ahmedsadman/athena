@@ -123,7 +123,7 @@ func (l *Logger) List(ctx context.Context, f Filter) ([]Record, int, error) {
 			&r.Environment, &r.Detail, &r.IP, &r.UserAgent, &meta); err != nil {
 			return nil, 0, fmt.Errorf("audit: scan: %w", err)
 		}
-		r.TS = time.Unix(ts, 0).UTC()
+		r.TS = store.Time(ts)
 		if meta != "" {
 			if err := json.Unmarshal([]byte(meta), &r.Meta); err != nil {
 				return nil, 0, fmt.Errorf("audit: decode meta: %w", err)

@@ -59,15 +59,13 @@ func (s *Sessions) Create(ctx context.Context, ip, userAgent string) (string, Se
 
 const sessionCols = `id_hash, csrf_token, created_at, last_seen_at, expires_at, ip, user_agent`
 
-type rowScanner interface{ Scan(dest ...any) error }
-
-func scanSession(r rowScanner) (Session, error) {
+func scanSession(r store.RowScanner) (Session, error) {
 	var s Session
 	var created, seen, expires int64
 	if err := r.Scan(&s.IDHash, &s.CSRFToken, &created, &seen, &expires, &s.IP, &s.UserAgent); err != nil {
 		return Session{}, err
 	}
-	s.CreatedAt, s.LastSeenAt, s.ExpiresAt = time.Unix(created, 0), time.Unix(seen, 0), time.Unix(expires, 0)
+	s.CreatedAt, s.LastSeenAt, s.ExpiresAt = store.Time(created), store.Time(seen), store.Time(expires)
 	return s, nil
 }
 
