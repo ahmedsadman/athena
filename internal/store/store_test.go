@@ -73,6 +73,10 @@ func TestPragmas(t *testing.T) {
 	if err := s.DB.QueryRow(`PRAGMA busy_timeout`).Scan(&bt); err != nil || bt != 10000 {
 		t.Fatalf("busy_timeout = %d %v", bt, err)
 	}
+	var ts int
+	if err := s.DB.QueryRow(`PRAGMA temp_store`).Scan(&ts); err != nil || ts != 2 {
+		t.Fatalf("temp_store = %d %v (want 2, MEMORY: the root filesystem is read-only)", ts, err)
+	}
 	ctx := context.Background()
 	res, err := s.DB.ExecContext(ctx, `INSERT INTO projects(name, created_at, updated_at) VALUES('p', 1, 1)`)
 	if err != nil {
