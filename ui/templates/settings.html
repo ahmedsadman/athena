@@ -1,0 +1,187 @@
+{{define "title"}}Settings · Athena{{end}}
+
+{{define "settings_flash"}}
+{{- if .Err}}<p class="banner banner-error" role="alert">{{.Err}}</p>{{end}}
+{{- if .OK}}<p class="banner banner-ok" role="status">{{.OK}}</p>{{end}}
+{{- end}}
+
+{{define "content"}}
+{{- with .Data}}
+<div class="page-head">
+  <h1 class="title">Settings</h1>
+</div>
+
+<div class="grid-2 mt">
+  <section class="box" id="settings-password" aria-labelledby="h-password">
+    <h2 class="title-sm" id="h-password">Change password</h2>
+    {{template "settings_flash" .Password}}
+    <form method="post" action="/settings/password" hx-post="/settings/password" hx-target="#main">
+      <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+      <label class="lbl" for="pw-current">Current password</label>
+      <input class="f" id="pw-current" name="current" type="password" autocomplete="current-password" required>
+      <label class="lbl" for="pw-new">New password</label>
+      <input class="f" id="pw-new" name="new" type="password" autocomplete="new-password" minlength="12" maxlength="1024" required>
+      <label class="lbl" for="pw-confirm">Repeat new password</label>
+      <input class="f" id="pw-confirm" name="confirm" type="password" autocomplete="new-password" minlength="12" maxlength="1024" required>
+      <div class="hint">At least 12 characters. Changing it logs out every other session.</div>
+      <div class="form-actions form-actions-left">
+        <button type="submit" class="btn btn-primary">Update password</button>
+      </div>
+    </form>
+  </section>
+
+  <section class="box" id="settings-2fa" aria-labelledby="h-2fa">
+    {{- with .TwoFA}}
+    <h2 class="title-sm" id="h-2fa">Two-factor authentication
+      {{if .Enabled}}<span class="tag tag-ok">on</span>{{else}}<span class="tag tag-warn">off</span>{{end}}</h2>
+    {{template "settings_flash" .Msg}}
+    {{- if .Codes}}{{template "recovery_codes" .Codes}}{{end}}
+    {{- if .Enabled}}
+    <p class="muted small">{{plural .CodesLeft "recovery code"}} left.</p>
+    <form method="post" action="/settings/2fa/recovery-codes" hx-post="/settings/2fa/recovery-codes" hx-target="#main">
+      <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+      <h3 class="lbl">Regenerate recovery codes</h3>
+      <div class="hint">Replaces every recovery code. Confirm with your password and a code.</div>
+      <label class="lbl" for="rc-password">Password</label>
+      <input class="f" id="rc-password" name="password" type="password" autocomplete="current-password" required>
+      <label class="lbl" for="rc-code">Authenticator or recovery code</label>
+      <input class="f" id="rc-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" required>
+      <div class="form-actions form-actions-left">
+        <button type="submit" class="btn">Regenerate recovery codes</button>
+      </div>
+    </form>
+    <form method="post" action="/settings/2fa/disable" hx-post="/settings/2fa/disable" hx-target="#main">
+      <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+      <h3 class="lbl">Turn off two-factor authentication</h3>
+      <label class="lbl" for="d-password">Password</label>
+      <input class="f" id="d-password" name="password" type="password" autocomplete="current-password" required>
+      <label class="lbl" for="d-code">Authenticator or recovery code</label>
+      <input class="f" id="d-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" required>
+      <div class="form-actions form-actions-left">
+        <button type="submit" class="btn btn-danger-outline">Turn off</button>
+      </div>
+    </form>
+    {{- else if .Enrol}}
+    {{- with .Enrol}}
+    <div class="totp-enrol">
+      <img src="{{.QR}}" alt="QR code for your authenticator app" width="160" height="160" class="qr">
+      <div>
+        <p class="muted small">Scan with an authenticator app, then enter the 6-digit code.</p>
+        <div class="small">Or enter this key by hand:</div>
+        <code id="totp-secret" class="totp-secret">{{.Secret}}</code>
+        <form method="post" action="/settings/2fa/enable" hx-post="/settings/2fa/enable" hx-target="#main">
+          <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+          <input type="hidden" name="id" value="{{.ID}}">
+          <label class="lbl" for="totp-code">Code</label>
+          <input class="f{{if .Err}} invalid{{end}}" id="totp-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="123 456" required autofocus>
+          {{- if .Err}}<div class="err" role="alert">{{.Err}}</div>{{end}}
+          <div class="form-actions form-actions-left">
+            <button type="submit" class="btn btn-primary">Turn on</button>
+          </div>
+        </form>
+      </div>
+    </div>
+    {{- end}}
+    <div class="hint">Then you get 8 one-time recovery codes, shown once. The setup expires after 10 minutes.</div>
+    {{- else}}
+    <p class="muted">Protect the login with a 6-digit code from an authenticator app.</p>
+    <form method="post" action="/settings/2fa/begin" hx-post="/settings/2fa/begin" hx-target="#main">
+      <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+      <div class="form-actions form-actions-left">
+        <button type="submit" class="btn btn-primary">Set up two-factor authentication</button>
+      </div>
+    </form>
+    {{- end}}
+    {{- end}}
+  </section>
+</div>
+
+<section class="box mt" id="settings-sessions" aria-labelledby="h-sessions">
+  <h2 class="title-sm" id="h-sessions">Active sessions</h2>
+  {{template "settings_flash" .SessionsMsg}}
+  <table class="table">
+    <thead><tr><th>Browser</th><th>IP</th><th>Last seen</th><th></th></tr></thead>
+    <tbody>
+    {{- range .Sessions}}
+    <tr>
+      <td>{{.Browser}}{{if .Current}} <span class="tag tag-ok">this session</span>{{end}}</td>
+      <td class="muted mono">{{.IP}}</td>
+      <td class="muted">{{.LastSeen}}</td>
+      <td class="col-actions">
+        {{- if not .Current}}
+        <form method="post" action="/settings/sessions/{{.IDHash}}/revoke" hx-post="/settings/sessions/{{.IDHash}}/revoke" hx-target="#main" class="inline">
+          <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+          <button type="submit" class="btn btn-sm btn-danger-outline">Log out</button>
+        </form>
+        {{- end}}
+      </td>
+    </tr>
+    {{- end}}
+    </tbody>
+  </table>
+</section>
+
+<section class="box mt" id="settings-key" aria-labelledby="h-key">
+  {{- $totp := .TwoFA.Enabled}}
+  {{- with .Key}}
+  <h2 class="title-sm" id="h-key">Master key</h2>
+  {{template "settings_flash" .Msg}}
+  {{- if .Missing}}
+  <p class="banner banner-error" role="alert">The active key <code>{{.Missing}}</code> is not in the keyring. Nothing can be decrypted until you restore it from your offline copy{{if not .EnvMode}} and click Reload keyring{{end}}.</p>
+  {{- else}}
+  <p>Active key: <code>{{.Active}}</code></p>
+  {{- end}}
+  {{- range .Retired}}
+  <p class="banner banner-warn" role="status">Key <code>{{.}}</code> is no longer used. {{if $.Data.Key.EnvMode}}Remove it from <code>ATHENA_MASTER_KEY</code>, restart Athena and update your offline copy.{{else}}Remove its line from master.keys and update your offline copy.{{end}}</p>
+  {{- end}}
+  {{- if .Ambiguous}}
+  <p class="banner banner-warn" role="status">More than one unused key. Remove extras before rotating.</p>
+  {{- end}}
+  {{- range .Available}}
+  <div class="key-row">
+    <p>Available: <code>{{.Short}}</code></p>
+    {{- if not $.Data.Key.Ambiguous}}
+    <form method="post" action="/settings/keyring/rotate" hx-post="/settings/keyring/rotate" hx-target="#main" class="key-rotate">
+      <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+      <input type="hidden" name="target" value="{{.Fingerprint}}">
+      <label class="lbl" for="rot-password-{{.Short}}">Password</label>
+      <input class="f" id="rot-password-{{.Short}}" name="password" type="password" autocomplete="current-password" required>
+      {{- if $totp}}
+      <label class="lbl" for="rot-code-{{.Short}}">Authenticator or recovery code</label>
+      <input class="f" id="rot-code-{{.Short}}" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" required>
+      {{- end}}
+      <div class="form-actions form-actions-left">
+        <button type="submit" class="btn btn-primary">Rotate to {{.Short}}</button>
+      </div>
+    </form>
+    {{- end}}
+  </div>
+  {{- end}}
+
+  {{- if .EnvMode}}
+  <p class="muted small">Keys come from <code>ATHENA_MASTER_KEY</code>, which is read at startup. Changing it needs a restart; Reload keyring does not apply.</p>
+  {{- else}}
+  <form method="post" action="/settings/keyring/reload" hx-post="/settings/keyring/reload" hx-target="#main" class="mt">
+    <input type="hidden" name="csrf_token" value="{{$.CSRF}}">
+    <button type="submit" class="btn">Reload keyring</button>
+  </form>
+  {{- end}}
+
+  <h3 class="lbl">Rotating the master key</h3>
+  <ol class="steps small">
+    {{- if .EnvMode}}
+    <li>On the host, generate a key with <code>openssl rand -base64 32</code> and save an offline copy. The key is generated on the host so it never passes through a browser or clipboard.</li>
+    <li>Add it to <code>ATHENA_MASTER_KEY</code> after the current key (comma-separated) and restart Athena. The new key appears here as "available".</li>
+    <li>Click <b>Rotate to &lt;new short ID&gt;</b> and confirm with your password (and 2FA code if enabled). In one transaction Athena re-encrypts every value and the TOTP secret under the new key. Deploys keep working throughout.</li>
+    <li>Athena then says the old key is no longer used: remove it from <code>ATHENA_MASTER_KEY</code>, restart, and update the offline copy.</li>
+    {{- else}}
+    <li>On the host: <code>openssl rand -base64 32 &gt;&gt; {{.KeyFile}}</code> (append a second line) and save an offline copy. The key is generated on the host so it never passes through a browser or clipboard.</li>
+    <li>Click <b>Reload keyring</b> to re-read the file. The new key appears as "available".</li>
+    <li>Click <b>Rotate to &lt;new short ID&gt;</b> and confirm with your password (and 2FA code if enabled). In one transaction Athena re-encrypts every value and the TOTP secret under the new key. Deploys keep working throughout.</li>
+    <li>Athena then says the old key is no longer used: remove its line from the file and update the offline copy. Reload keyring confirms only the active key remains.</li>
+    {{- end}}
+  </ol>
+  {{- end}}
+</section>
+{{- end}}
+{{end}}

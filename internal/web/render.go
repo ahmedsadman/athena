@@ -49,12 +49,15 @@ var funcs = template.FuncMap{
 	"envBase":   func(pp projectPage) string { return envPath(pp.Project.Name, pp.Env.Name) },
 	"newRow":    func(base string) secretRow { return secretRow{Base: base, New: true} },
 	"ago":       ago,
-	"plural": func(n int, noun string) string {
-		if n == 1 {
-			return "1 " + noun
-		}
-		return fmt.Sprintf("%d %ss", n, noun)
-	},
+	"plural":    plural,
+}
+
+// plural renders "1 key" / "3 keys".
+func plural(n int, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return fmt.Sprintf("%d %ss", n, noun)
 }
 
 func isShared(p string) bool {

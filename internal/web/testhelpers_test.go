@@ -39,6 +39,7 @@ type testEnv struct {
 type envOpts struct {
 	secureCookies bool // InsecureCookies=false
 	noPassword    bool // skip SetPassword
+	envKey        bool // master key from ATHENA_MASTER_KEY instead of a file
 }
 
 func newTestEnv(t *testing.T) *testEnv { return newTestEnvWith(t, envOpts{}) }
@@ -46,8 +47,10 @@ func newTestEnv(t *testing.T) *testEnv { return newTestEnvWith(t, envOpts{}) }
 func newTestEnvWith(t *testing.T, o envOpts) *testEnv {
 	t.Helper()
 	dir := t.TempDir()
-	keyFile := filepath.Join(dir, "master.keys")
-	if err := os.WriteFile(keyFile, []byte(crypto.GenerateMasterKey()+"\n"), 0o600); err != nil {
+	keyFile, keyEnv := filepath.Join(dir, "master.keys"), ""
+	if o.envKey {
+		keyFile, keyEnv = "", crypto.GenerateMasterKey()
+	} else if err := os.WriteFile(keyFile, []byte(crypto.GenerateMasterKey()+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	// Listen first so BaseURL can carry the server address; the handler is
@@ -65,6 +68,7 @@ func newTestEnvWith(t *testing.T, o envOpts) *testEnv {
 		Listen:          "127.0.0.1:0",
 		DataDir:         dir,
 		MasterKeyFile:   keyFile,
+		MasterKeyEnv:    keyEnv,
 		BaseURL:         base,
 		AuditRetention:  365 * 24 * time.Hour,
 		SessionIdle:     30 * time.Minute,

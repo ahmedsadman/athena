@@ -96,11 +96,12 @@
   // validation failures with 422 plus a re-rendered form carrying an inline
   // error, so swapping 422 in is intentional and applies app-wide. Other
   // error statuses still do not swap.
-  // A 404 is also swapped when the server set HX-Retarget (e.g. "Import
-  // expired, upload again"): only responses that opt in explicitly.
+  // Any other error status is swapped only when the server set HX-Retarget
+  // (e.g. "Import expired, upload again", or a settings panel re-rendered
+  // with "Invalid credentials"): only responses that opt in explicitly.
   document.addEventListener("htmx:beforeSwap", function (ev) {
     var xhr = ev.detail.xhr;
-    if (xhr && (xhr.status === 422 || (xhr.status === 404 && xhr.getResponseHeader("HX-Retarget")))) {
+    if (xhr && (xhr.status === 422 || (xhr.status >= 400 && xhr.getResponseHeader("HX-Retarget")))) {
       ev.detail.shouldSwap = true;
       ev.detail.isError = false;
     }
